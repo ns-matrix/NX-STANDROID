@@ -91,6 +91,88 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private val tilt = com.nxmatrix.standby.logic.HeadGesture()
     private var tiltProgress by mutableFloatStateOf(0f)
     private var speaking by mutableStateOf(false)
+    private var currentPage = 0
+    private var wakeStatus by mutableStateOf("")
+    private var voiceDraft: Message? = null
+    private var asking by mutableStateOf(false)
+    private val voiceTimer = android.os.Handler(android.os.Looper.getMainLooper())
+    private var epoch = 0
+    private val wake by lazy {
+        WakeListener(this, ::canListen, { wakeStatus = it }, ::wakeWords) {
+            notice = it
+            asking = false
+        }
+    }
+
+    private fun canListen() = settings.wakeEnabled && granted(Manifest.permission.RECORD_AUDIO) &&
+        hasWindowFocus() && !isLocked() && !busy && !speaking && live == null &&
+        !showPicker && speechTarget == null &&
+        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+
+    private fun syncWake() {
+        if (!::settings.isInitialized || asking) return
+        if (canListen()) wake.resume() else wake.stop()
+    }
+
+    private fun cancelVoice() {
+        epoch++
+        voiceTimer.removeCallbacksAndMessages(null)
+        asking = false
+        voiceDraft = null
+        wake.stop()
+    }
+
+    private fun wakeWords(words: String) {
+        val command = Commands.wakeCommand(words, settings.wakePhrase)
+            ?: if (words.trimEnd('.', '!').equals("go live", true)) "go live" else return
+        wake.stop()
+        if (command.isBlank()) {
+            notice = "What can I do?"
+            wake.once { runVoice(it) }
+        } else runVoice(command)
+    }
+
+    private fun runVoice(command: String) {
+        if (!canListen()) return
+        when {
+            command.isBlank() -> notice = "No command heard"
+            command.trimEnd('.', '!').equals("go live", true) -> toggleLive()
+            else -> processCommand(command, true)
+        }
+        syncWake()
+    }
+
+    private fun reviewByVoice(message: Message) {
+        val words = drafts[message.id] ?: return
+        if (!canListen() || words.isBlank() || MessageHub.find(message.id) !== message) return
+        cancelVoice()
+        val token = epoch
+        asking = true
+        speaker.stop()
+        notice = "Review the reply to ${message.sender}"
+        voiceTimer.postDelayed({
+            if (token == epoch && asking) {
+                cancelVoice()
+                notice = "Review timed out. Nothing sent."
+                syncWake()
+            }
+        }, 60000)
+        speaker.say("To ${message.sender}. $words. Say confirm send, or cancel.", route) {
+            if (token != epoch) return@say
+            voiceTimer.postDelayed({
+                if (token != epoch || !canListen()) return@postDelayed
+                notice = "Say confirm send or cancel"
+                wake.once { reply ->
+                    val valid = token == epoch && canListen() && MessageHub.find(message.id) === message &&
+                        drafts[message.id] == words && Commands.voiceApproval(reply)
+                    cancelVoice()
+                    if (valid) send(message) else notice = "Nothing sent. Review the draft."
+                    syncWake()
+                }
+            }, 550)
+        }
+    }
+
     private var onHome = true
     private var tracker: FaceTracker? = null
 
@@ -149,16 +231,17 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
+                LaunchedEffect(busy, speaking, live, locked, showPicker, asking) { syncWake() }
                 val activeIds = MessageHub.messages.map { it.id }
                 LaunchedEffect(activeIds) {
                     drafts.keys.retainAll(activeIds.toSet())
                     if (reviewId?.let { it in activeIds } != true) reviewId = null
                 }
                 val pager = rememberPagerState { PAGES.size }
-                androidx.compose.runtime.SideEffect { onHome = pager.currentPage == 0 && !pager.isScrollInProgress }
+                androidx.compose.runtime.SideEffect { currentPage = pager.currentPage; onHome = pager.currentPage == 0 && !pager.isScrollInProgress }
                 LaunchedEffect(requestedPage) {
                     requestedPage?.let {
-                        pager.animateScrollToPage(it)
+                        pager.scrollToPage(it)
                         requestedPage = null
                     }
                 }
@@ -169,7 +252,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                         widgetIds, aiState, level, gaze, eyePalette, notice, route.label,
                         webUrl, MessageHub.messages.toList(), drafts.toMap(), locked, busy, reviewId,
                         speaking, tiltProgress, settings.gestures && granted(Manifest.permission.CAMERA),
-                        live != null,
+                        live != null, wakeStatus,
                     ),
                     pager,
                     this,
@@ -214,11 +297,17 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     override fun onResume() {
         super.onResume()
+        window.decorView.post { syncWake() }
         locked = isLocked()
         if (settings.lockInApp && !pinned()) {
             // Android asks the user to confirm screen pinning.
             runCatching { startLockTask() }
         }
+    }
+
+    override fun onPause() {
+        cancelVoice()
+        super.onPause()
     }
 
     override fun onStop() {
@@ -246,7 +335,9 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) cancelVoice()
         if (hasFocus) {
+            window.decorView.post { syncWake() }
             locked = isLocked()
             WindowInsetsControllerCompat(window, window.decorView).apply {
                 systemBarsBehavior =
@@ -444,6 +535,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             return@unlockThen
         }
         speaker.stop()
+        cancelVoice()
         speechTarget = message?.id ?: 0
         confirmation = if (confirm) message?.let { drafts[it.id] } else null
         val prompt = when {
@@ -463,6 +555,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private fun prepare(message: Message, text: String): String {
         if (!message.canReply || MessageHub.find(message.id) !== message || text.isBlank())
             return "No active reply action. Open WhatsApp."
+        if (settings.wakeEnabled && (busy || live != null)) {
+            voiceDraft = message
+            live?.stop()
+        }
         reviewId = message.id
         drafts[message.id] = text
         requestedPage = PAGES.indexOf("messages")
@@ -498,12 +594,21 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private fun processCommand(text: String, readAnswer: Boolean) {
         if (text.isBlank() || isLocked() || busy) return
         val input = text.trim()
+        Commands.page(input, currentPage, PAGES)?.let {
+            requestedPage = PAGES.indexOf(it)
+            notice = null
+            return
+        }
         val missing = "No unique active chat. Pick the notification in Messages."
         Commands.dictation(input)?.let { (name, words) ->
-            notice = named(name)?.let { prepare(it, words) } ?: missing
+            requestedPage = PAGES.indexOf("messages")
+            val recipient = named(name)
+            notice = recipient?.let { prepare(it, words) } ?: missing
+            if (readAnswer && recipient?.canReply == true) reviewByVoice(recipient)
             return
         }
         if (input.startsWith("read whatsapp from ", true)) {
+            requestedPage = PAGES.indexOf("messages")
             val message = named(input.drop("read whatsapp from ".length))
             if (message == null) notice = missing else {
                 notice = "${message.sender}: ${message.text}"
@@ -512,20 +617,38 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             return
         }
         if (input.startsWith("reply to ", true)) {
+            requestedPage = PAGES.indexOf("messages")
             val message = named(input.drop("reply to ".length))
-            if (message?.canReply == true) speak(message, false) else notice = missing
+            if (message?.canReply != true) notice = missing
+            else if (readAnswer && canListen()) {
+                notice = "Dictate a reply to ${message.sender}"
+                wake.once { words ->
+                    if (words.isNotBlank() && !words.equals("cancel", true) && MessageHub.find(message.id) === message) {
+                        prepare(message, words)
+                        reviewByVoice(message)
+                    } else {
+                        notice = "Nothing sent"
+                        syncWake()
+                    }
+                }
+            } else speak(message, false)
             return
         }
         if (!settings.aiReady) {
             notice = "Set up a model and base URL in NX StandBy"
             return
         }
+        voiceDraft = null
         busy = true
         notice = "Thinking..."
         Assistant.command(settings, text, this) { result ->
             busy = false
             notice = result.getOrElse { it.message ?: "AI request failed" }
-            if (readAnswer && !isLocked() && live == null &&
+            val draft = voiceDraft
+            voiceDraft = null
+            if (draft != null && readAnswer && canListen()) {
+                reviewByVoice(draft)
+            } else if (readAnswer && !isLocked() && live == null &&
                 lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
                 result.onSuccess { speaker.say(it.take(1500), route) }
             }
@@ -555,6 +678,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     /** Replies are only ever sent from this button (or a voice reply in the car). */
     override fun send(message: Message) {
         if (isLocked()) return
+        if (asking) cancelVoice()
         val text = drafts[message.id].orEmpty()
         if (MessageHub.reply(this, message, text)) {
             drafts.remove(message.id)
@@ -586,12 +710,18 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             }
             "set_alarm", "set_timer", "show_alarms" -> clock(name, args)
             "reply_by_name", "read_whatsapp" -> {
+                requestedPage = PAGES.indexOf("messages")
                 val message = named(args.optString("name")) ?: return "No unique active chat. Ask user to select."
                 if (name == "read_whatsapp") "${message.sender}: ${message.text}"
                 else prepare(message, args.optString("text"))
             }
             "show_page" -> {
-                val page = PAGES.indexOf(args.optString("page"))
+                val target = args.optString("page")
+                val page = PAGES.indexOf(when (target) {
+                    "next" -> PAGES[(currentPage + 1) % PAGES.size]
+                    "previous" -> PAGES[(currentPage + PAGES.size - 1) % PAGES.size]
+                    else -> target
+                })
                 if (page < 0) return "Unknown page"
                 requestedPage = page
                 "Shown"
@@ -674,6 +804,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         }
         notice = null
         speaker.stop()
+        cancelVoice()
         live = GeminiLiveClient(
             context = this,
             apiKey = settings.apiKey,
@@ -685,6 +816,9 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             onEnded = { error ->
                 live = null
                 notice = error
+                val draft = voiceDraft
+                voiceDraft = null
+                if (error == null && draft != null) reviewByVoice(draft)
             },
         ).also { it.start() }
     }

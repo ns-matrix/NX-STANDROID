@@ -20,6 +20,7 @@
 
     <!-- Needed to read the names of apps that offer widgets (Android 11+). -->
     <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
         <!-- Without this, Android 11+ hides the text-to-speech engine. -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />

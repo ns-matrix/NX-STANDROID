@@ -8,6 +8,14 @@ class Settings(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    var wakeEnabled: Boolean
+        get() = prefs.getBoolean("wakeEnabled", false)
+        set(value) = prefs.edit().putBoolean("wakeEnabled", value).apply()
+
+    var wakePhrase: String
+        get() = prefs.getString("wakePhrase", null).orEmpty().ifBlank { "Hey Nova" }
+        set(value) = prefs.edit().putString("wakePhrase", value.trim()).apply()
+
     var gestures: Boolean
         get() = prefs.getBoolean("gestures", false)
         set(value) = prefs.edit().putBoolean("gestures", value).apply()

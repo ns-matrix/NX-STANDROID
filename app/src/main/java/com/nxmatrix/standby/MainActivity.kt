@@ -115,6 +115,13 @@ class MainActivity : ComponentActivity() {
                 if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
             }
             Permission("Camera", camera) { requestPermission.launch(Manifest.permission.CAMERA) }
+            Heading("Voice activation")
+            Toggle("Listen for wake phrase while unlocked", settings.wakeEnabled) {
+                settings.wakeEnabled = it
+                if (it && !mic) requestPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
+            Field("Wake phrase", settings.wakePhrase) { settings.wakePhrase = it }
+            Text("Android 12+ with offline recognition. Say your phrase followed by a command, or Go live for Gemini. Uses the microphone and battery while StandBy is open. Anyone nearby can speak commands. Replies are read aloud.", style = MaterialTheme.typography.bodySmall)
             Toggle("Hands-free head tilt", settings.gestures) {
                 settings.gestures = it
                 if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)

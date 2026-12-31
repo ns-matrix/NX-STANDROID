@@ -1,6 +1,29 @@
 # NX StandBy (NX-STANDROID)
 
 An iPhone-StandBy-style screen for Android, written in Kotlin and Jetpack Compose.
+
+## Version 0.5 · Voice activation and split view
+
+Enable **Listen for wake phrase while unlocked**, allow the microphone and set
+a phrase of at least three letters. Default is **Hey Nova**. On Android 12+
+with a working on-device recognition service and language pack, look for
+**Wake ready**. Foreground listening uses repeated offline recognition sessions.
+There may be gaps, system beeps and extra battery use. Locking the phone or
+leaving StandBy stops wake listening. Anyone nearby can speak commands.
+Only use this in a trusted setting. Speech after activation may be sent to
+your configured assistant. Gemini Live streams session audio to Google.
+
+- Say “Hey Nova, open messages”, “Hey Nova, next tab”, “Hey Nova, show my
+  reminders” or “Hey Nova, go home”. The page dots also switch directly.
+- Say “Hey Nova, send a message to Priya saying I will call at six”.
+  The Full build needs an active reply-capable WhatsApp notification.
+  Listen to the name and draft. Wait for **Listening…** and say **Confirm send**
+  or **Cancel**. A missing or changed notification cancels voice approval.
+- Say “Hey Nova, add a task to pack the order” with a tool-capable model.
+  The assistant stays on the left of chats and the board.
+- Say “Go live” for Gemini Live with your Gemini key. A reply draft ends Live
+  for local voice review. Say “Go live” again to restart it.
+
 ## Version 0.4 · Hands-free mode
 
 Enable **Hands-free head tilt** and camera access. This uses the front camera even
@@ -32,9 +55,9 @@ Choose the **Full** APK for WhatsApp. Both builds support the board, Clock and f
    **Messages**. **Live** uses a separate Gemini key for continuous audio.
    Speech recognition may use your phone's online speech provider. If screen
    pinning blocks the recognizer or Clock, turn off Stay in app.
-3. Swipe to **My board** to add notes, tasks and text widgets directly.
+3. Switch to **My board** to add notes, tasks and text widgets directly.
    Complete or reopen tasks there. The newest widget appears on unlocked Home.
-   Remove a reminder to cancel it. Swipe to **Widgets** for installed Android widgets.
+   Remove a reminder to cancel it. Switch to **Widgets** for installed Android widgets.
 4. Enable face following and camera permission. The eyes track a face on device,
    smile back, and return to idle when the face leaves. This does not identify people.
 
@@ -84,7 +107,7 @@ and spoken replies may be visible or audible to others.
 - Reads WhatsApp messages aloud when Bluetooth audio is connected
 - Voice chat with Gemini Live that can control the app
 - Animated eyes that blink, react to sound and follow your face
-- Swipe between Home, Widgets, Web, Messages and My board; swipe up on Home to change colour
+- Switch between Home, Widgets, Web, Messages and My board; swipe up on Home to change colour
 - AI reply drafts and typed commands through any OpenAI-compatible API
 - Voice output to Auto, Bluetooth or the phone speaker
 - Messages with voice reply in Android Auto

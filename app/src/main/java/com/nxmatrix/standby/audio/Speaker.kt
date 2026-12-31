@@ -27,6 +27,7 @@ class Speaker(context: Context, private val playing: (Boolean) -> Unit = {}) {
     private val routes = mutableMapOf<String, Pair<File, AudioRoute>>()
     private var player: MediaPlayer? = null
     private var currentFile: File? = null
+    private val callbacks = mutableMapOf<String, () -> Unit>()
     private var ready = false
     private var waiting: Pair<String, AudioRoute>? = null
     private var tts: TextToSpeech? = null
@@ -67,14 +68,15 @@ class Speaker(context: Context, private val playing: (Boolean) -> Unit = {}) {
         }
     }
 
-    fun say(text: String, route: AudioRoute) {
+    fun say(text: String, route: AudioRoute, after: (() -> Unit)? = null) {
         if (route == AudioRoute.BLUETOOTH && AudioDevices.bluetooth(audio) == null) return
         if (!ready) {
-            waiting = text to route
+            if (after == null) waiting = text to route
             return
         }
         val id = "say-${System.nanoTime()}"
         val file = File(app.cacheDir, "$id.wav")
+        if (after != null) callbacks[file.name] = after
         routes[id] = file to route
         if (tts?.synthesizeToFile(text, null, file, id) != TextToSpeech.SUCCESS) {
             routes.remove(id)
@@ -106,7 +108,11 @@ class Speaker(context: Context, private val playing: (Boolean) -> Unit = {}) {
             }
             next.setAudioAttributes(attributes)
             next.setDataSource(file.path)
-            next.setOnCompletionListener { done() }
+            next.setOnCompletionListener {
+                val callback = callbacks.remove(file.name)
+                done()
+                callback?.invoke()
+            }
             next.setOnErrorListener { _, _, _ ->
                 done()
                 true
@@ -132,6 +138,7 @@ class Speaker(context: Context, private val playing: (Boolean) -> Unit = {}) {
         player = null
         waiting = null
         routes.values.forEach { it.first.delete() }
+        callbacks.clear()
         routes.clear()
         queue.forEach { it.first.delete() }
         queue.clear()

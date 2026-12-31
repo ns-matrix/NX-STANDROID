@@ -12,6 +12,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -85,6 +87,7 @@ data class ScreenState(
     val tiltProgress: Float,
     val gestures: Boolean,
     val live: Boolean,
+    val wake: String,
 )
 
 /** Everything the user can do. */
@@ -117,6 +120,7 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
         }
     }
     val mood = when {
+        state.wake == "Listening…" -> AiEyeState.LISTENING
         state.speaking -> AiEyeState.SPEAKING
         state.busy -> AiEyeState.THINKING
         else -> state.ai
@@ -144,7 +148,7 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // The eyes stay behind every page and fade back where there is content.
         Box(Modifier.fillMaxSize()) {
-            if (pager.currentPage != PAGES.indexOf("web")) {
+            if (PAGES[pager.currentPage] in listOf("home", "widgets")) {
                 AiEye(mood, state.level, state.gaze, happy || celebrate, state.theme, Modifier.fillMaxSize())
             }
             if (pager.currentPage != 0) {
@@ -156,14 +160,23 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
                 state = pager,
                 modifier = Modifier.weight(1f),
                 // A web page needs horizontal swipes itself; use the dots there.
-                userScrollEnabled = pager.currentPage != PAGES.indexOf("web"),
+                userScrollEnabled = false,
             ) { page ->
                 if (state.locked && PAGES[page] in listOf("messages", "board")) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Button(onClick = actions::unlock) { Text("Unlock to view") }
                     }
                 } else when (PAGES[page]) {
-                    "board" -> BoardPage(actions)
+                    "messages", "board" -> Row(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f).fillMaxSize().background(Color(0xFF040913))) {
+                            AiEye(mood, state.level, state.gaze, happy || celebrate, state.theme, Modifier.fillMaxSize())
+                            Text(if (PAGES[page] == "messages") "WhatsApp" else "My board",
+                                Modifier.align(Alignment.TopStart).padding(14.dp), color = Color(0xFF81E6D9))
+                        }
+                        Box(Modifier.weight(1f).fillMaxSize().background(Color(0xFF0B1220))) {
+                            if (PAGES[page] == "messages") Messages(state, actions) else BoardPage(actions)
+                        }
+                    }
                     "home" -> Home(state, now, actions) { pokes++ }
                     "widgets" -> Widgets(state.widgetIds, actions)
                     "web" -> WebPanel(state.webUrl)
@@ -182,6 +195,7 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
                 mood == AiEyeState.LISTENING -> "Listening…"
                 mood == AiEyeState.THINKING -> "Thinking…"
                 mood == AiEyeState.SPEAKING -> "Speaking…"
+                state.wake.isNotBlank() -> state.wake
                 state.gestures && pager.currentPage == 0 -> "Tilt your head to talk"
                 else -> ""
             }
@@ -305,7 +319,7 @@ private fun Messages(state: ScreenState, actions: ScreenActions) {
                             )
                         }
                         if (message.canReply) {
-                            Row {
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
                                 TextButton(onClick = { actions.draft(message) }) { Text("AI reply") }
                                 TextButton(onClick = { actions.speak(message) }) { Text("Dictate") }
                                 if (draft == null) {
@@ -357,7 +371,7 @@ private fun BottomBar(state: ScreenState, pager: PagerState, actions: ScreenActi
             )
             Box(
                 Modifier
-                    .clickable { scope.launch { pager.animateScrollToPage(index) } }
+                    .clickable { scope.launch { pager.scrollToPage(index) } }
                     .padding(horizontal = 6.dp, vertical = 14.dp)
                     .width(width)
                     .height(10.dp)
@@ -381,9 +395,9 @@ private fun BoardPage(actions: ScreenActions) {
         item {
             Text("My board  ·  ${entries.count { it.kind == "task" && !it.done }} pending",
                 fontSize = 21.sp, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value, { value = it }, Modifier.weight(1f),
+            OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(),
                     label = { Text("Write something") }, maxLines = 3)
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
                 listOf("note", "task", "widget").forEach { kind ->
                     TextButton(enabled = value.isNotBlank(), onClick = {
                         feedback = Board.add(kind, value)
@@ -397,19 +411,21 @@ private fun BoardPage(actions: ScreenActions) {
         items(entries, key = { it.id }) { entry ->
             Surface(Modifier.fillMaxWidth().animateItem(), shape = RoundedCornerShape(16.dp),
                 color = Color(0xEE111D2C)) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                Column(Modifier.padding(12.dp)) {
+                    Column {
                         val due = if (entry.due > 0) DateFormat.format(" · d MMM HH:mm", entry.due) else ""
                         Text(entry.kind.uppercase() + due + if (entry.done) " · DONE" else "",
                             color = Color(0xFF81E6D9), fontSize = 12.sp)
                         Text(entry.text, color = if (entry.done) Color.Gray else Color.White)
                     }
+                    Row {
                     if (entry.kind == "task") {
                         TextButton(onClick = { feedback = Board.complete(entry.id, !entry.done) }) {
                             Text(if (entry.done) "Reopen" else "Complete")
                         }
                     }
                     TextButton(onClick = { Board.remove(entry); feedback = "Removed" }) { Text("Remove") }
+                    }
                 }
             }
         }
