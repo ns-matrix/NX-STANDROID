@@ -2,6 +2,61 @@
 
 An iPhone-StandBy-style screen for Android, written in Kotlin and Jetpack Compose.
 
+## Version 0.3 · Assistant and board
+
+Choose the **Full** APK for WhatsApp. Both builds support the board, Clock and face tracking.
+
+1. In NX StandBy settings, enter an HTTPS OpenAI-compatible base URL such as
+   `https://api.openai.com/v1`, the exact model ID and the provider key.
+   Only leave the key empty for a keyless endpoint. Use a model that supports Chat
+   Completions function calls. Grant reminder notifications.
+2. Open StandBy and tap **Speak** for Android speech recognition, or type on
+   **Messages**. **Live** uses a separate Gemini key for continuous audio.
+   Speech recognition may use your phone's online speech provider. If screen
+   pinning blocks the recognizer or Clock, turn off Stay in app.
+3. Swipe to **My board** to add notes, tasks and text widgets directly.
+   Complete or reopen tasks there. The newest widget appears on unlocked Home.
+   Remove a reminder to cancel it. Swipe to **Widgets** for installed Android widgets.
+4. Enable face following and camera permission. The eyes track a face on device,
+   smile back, and return to idle when the face leaves. This does not identify people.
+
+| Try saying | What to expect |
+| --- | --- |
+| Make a note that the demo starts at 3 | A note on My board |
+| Add a task to print the report | A pending task |
+| Mark the print report task complete | The assistant looks up its ID and marks it done |
+| Pin a widget saying Focus until noon | A text card on Home |
+| Remind me in 20 minutes to check the oven | A local notification, subject to Android delays |
+| Set an alarm for 7 AM | Review the time in the system Clock |
+| Start a 10 minute timer | A handoff to the system Clock |
+| Show my alarms | Opens the system alarm list |
+
+Reminders are inexact and restored after reboot. Use Clock for time-critical alarms.
+Check the actual Clock screen and board before retrying a failed AI request.
+A provider can fail after a tool has run. Task completion changes a checklist entry.
+
+### WhatsApp voice workflow
+
+With notification access enabled, receive a new WhatsApp or WhatsApp Business
+notification. Unlock, then use **Speak** with these English phrases. They work
+without an LLM key and use the recognized transcript directly.
+
+- “Read WhatsApp from Priya” reads the latest matching notification aloud.
+- “Reply to Priya saying I will call at six” opens a draft. “Reply to Priya”
+  alone opens a second dictation prompt.
+- Review the name and text, then tap **Send**, or tap **Voice confirm** and say
+  “Send”. Anything else leaves the message unsent. You can also choose **Dictate**
+  on a specific card or use **AI reply** for a suggested response.
+
+Names refer to notification titles, including group chats. A reply to a group goes
+to the group. Ambiguous names require choosing a card. Only active notifications
+with a free-form reply action support replies. Dismissed or superseded notifications
+expire. A successful handoff to WhatsApp does not confirm delivery.
+
+The assistant can access notes, tasks and message text through tools. Use a trusted
+provider. The board is stored locally in app-private storage. Notification previews
+and spoken replies may be visible or audible to others.
+
 ## Features
 
 - Opens when you connect a charger (optionally only when the phone is sideways)
@@ -11,7 +66,7 @@ An iPhone-StandBy-style screen for Android, written in Kotlin and Jetpack Compos
 - Reads WhatsApp messages aloud when Bluetooth audio is connected
 - Voice chat with Gemini Live that can control the app
 - Animated eyes that blink, react to sound and follow your face
-- Swipe between Home, Widgets, Web and Messages; swipe up on Home to change colour
+- Swipe between Home, Widgets, Web, Messages and My board; swipe up on Home to change colour
 - AI reply drafts and typed commands through any OpenAI-compatible API
 - Voice output to Auto, Bluetooth or the phone speaker
 - Messages with voice reply in Android Auto
@@ -19,7 +74,7 @@ An iPhone-StandBy-style screen for Android, written in Kotlin and Jetpack Compos
 
 ## Get the APK
 
-Push this project to GitHub. Open **Actions > Build APK**, open the finished run and
+Select the feature branch. Open **Actions > Build APK**, open the finished run and
 download `nx-standby-debug-apk`. Unzip it and install `app-full-debug.apk` on your phone.
 
 To build locally, open the folder in Android Studio, or run `./gradlew assembleFullDebug`
@@ -76,7 +131,7 @@ Android Auto.
 
 ## Not included yet
 
-- Auto-sending AI replies without your tap
+- Unattended sending of AI drafts
 - Drag-and-drop widget grid and saved layouts
 - Talking over Gemini while it is speaking (tap Stop to end the session)
 

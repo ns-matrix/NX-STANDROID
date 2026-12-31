@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -79,6 +79,8 @@ data class ScreenState(
     val messages: List<Message>,
     val drafts: Map<Int, String>,
     val locked: Boolean,
+    val busy: Boolean,
+    val reviewId: Int?,
 )
 
 /** Everything the user can do. */
@@ -147,6 +149,10 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
                     "web" -> WebPanel(state.webUrl)
                     else -> Messages(state, actions)
                 }
+            }
+            if (!state.locked && !state.notice.isNullOrBlank()) {
+                Text(state.notice, Modifier.padding(horizontal = 20.dp),
+                    color = Color(0xFFFCD34D), maxLines = 2)
             }
             BottomBar(state, pager, actions)
         }
@@ -232,8 +238,13 @@ private fun Widgets(ids: List<Int>, actions: ScreenActions) {
 @Composable
 private fun Messages(state: ScreenState, actions: ScreenActions) {
     var command by remember { mutableStateOf("") }
+    val list = rememberLazyListState()
+    LaunchedEffect(state.reviewId) {
+        val index = state.messages.indexOfFirst { it.id == state.reviewId }
+        if (index >= 0) list.scrollToItem(index)
+    }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.weight(1f), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.messages.isEmpty()) {
                 item { Text("New WhatsApp messages appear here", color = Color(0xFF94A3B8)) }
             }
@@ -278,10 +289,10 @@ private fun Messages(state: ScreenState, actions: ScreenActions) {
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = {
+            TextButton(enabled = !state.busy && command.isNotBlank(), onClick = {
                 actions.command(command)
                 command = ""
-            }) { Text("Go") }
+            }) { Text(if (state.busy) "Working…" else "Go") }
         }
     }
 }
@@ -294,12 +305,8 @@ private fun BottomBar(state: ScreenState, pager: PagerState, actions: ScreenActi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextButton(onClick = actions::cycleAudio) { Text("Audio: ${state.audioLabel}") }
-        Text(
-            if (state.locked) "" else state.notice.orEmpty(),
-            color = Color(0xFFFCD34D),
-            maxLines = 2,
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-        )
+        Text(PAGES[pager.currentPage].replaceFirstChar { it.uppercase() },
+            modifier = Modifier.weight(1f), maxLines = 1, color = Color(0xFFB9CEE5))
         PAGES.indices.forEach { index ->
             val width by animateDpAsState(
                 if (index == pager.currentPage) 28.dp else 10.dp,

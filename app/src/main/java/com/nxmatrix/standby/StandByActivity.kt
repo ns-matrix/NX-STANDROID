@@ -82,7 +82,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private var level by mutableFloatStateOf(0f)
     private var notice by mutableStateOf<String?>(null)
     private var gaze by mutableStateOf<Gaze?>(null)
-    private var theme by mutableIntStateOf(0)
+    private var eyePalette by mutableIntStateOf(0)
     private var route by mutableStateOf(AudioRoute.AUTO)
     private var webUrl by mutableStateOf<String?>(null)
     private var requestedPage by mutableStateOf<Int?>(null)
@@ -145,6 +145,11 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
+                val activeIds = MessageHub.messages.map { it.id }
+                LaunchedEffect(activeIds) {
+                    drafts.keys.retainAll(activeIds.toSet())
+                    if (reviewId?.let { it in activeIds } != true) reviewId = null
+                }
                 val pager = rememberPagerState { PAGES.size }
                 LaunchedEffect(requestedPage) {
                     requestedPage?.let {
@@ -156,8 +161,8 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                 BackHandler(enabled = settings.lockInApp) {}
                 StandByScreen(
                     ScreenState(
-                        widgetIds, aiState, level, gaze, theme, notice, route.label,
-                        webUrl, MessageHub.messages.toList(), drafts.toMap(), locked,
+                        widgetIds, aiState, level, gaze, eyePalette, notice, route.label,
+                        webUrl, MessageHub.messages.toList(), drafts.toMap(), locked, busy, reviewId,
                     ),
                     pager,
                     this,
@@ -176,7 +181,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     override fun onStart() {
         super.onStart()
         widgetHost.startListening()
-        theme = settings.eyeTheme
+        eyePalette = settings.eyeTheme
         route = settings.audioRoute
         webUrl = Helpers.webUrl(settings.webUrl)
         if (settings.eyeFollows && granted(Manifest.permission.CAMERA)) {
@@ -366,13 +371,14 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     override fun nextTheme() {
-        theme += 1
-        settings.eyeTheme = theme
+        eyePalette += 1
+        settings.eyeTheme = eyePalette
     }
 
     private var speechTarget: Int? = null
     private var confirmation: String? = null
-    private var busy = false
+    private var busy by mutableStateOf(false)
+    private var reviewId by mutableStateOf<Int?>(null)
     private lateinit var speaker: com.nxmatrix.standby.audio.Speaker
     private var locked by mutableStateOf(true)
     private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -403,6 +409,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     override fun unlock() = unlockThen { locked = isLocked() }
 
     override fun speak(message: Message?, confirm: Boolean) = unlockThen {
+        if (busy) {
+            notice = "Wait for the current command"
+            return@unlockThen
+        }
         if (live != null) {
             notice = "Stop Live before dictating"
             return@unlockThen
@@ -426,6 +436,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private fun prepare(message: Message, text: String): String {
         if (!message.canReply || MessageHub.find(message.id) !== message || text.isBlank())
             return "No active reply action. Open WhatsApp."
+        reviewId = message.id
         drafts[message.id] = text
         requestedPage = PAGES.indexOf("messages")
         return "Review reply to ${message.sender} and confirm send".also { notice = it }
@@ -464,7 +475,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             return
         }
         if (input.startsWith("read whatsapp from ", true)) {
-            val message = named(input.substring(19))
+            val message = named(input.drop("read whatsapp from ".length))
             if (message == null) notice = missing else {
                 notice = "${message.sender}: ${message.text}"
                 speaker.say(Rules.spokenText(message.sender, message.text, false), route)
@@ -472,7 +483,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             return
         }
         if (input.startsWith("reply to ", true)) {
-            val message = named(input.substring(9))
+            val message = named(input.drop("reply to ".length))
             if (message?.canReply == true) speak(message, false) else notice = missing
             return
         }
@@ -603,6 +614,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     // Gemini Live
 
     override fun toggleLive() {
+        if (isLocked()) {
+            unlockThen { if (!isLocked()) toggleLive() }
+            return
+        }
         val current = live
         if (current != null) {
             current.stop()

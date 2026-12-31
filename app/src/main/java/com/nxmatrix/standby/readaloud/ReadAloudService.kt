@@ -27,8 +27,16 @@ class ReadAloudService : NotificationListenerService() {
         speaker = Speaker(this)
     }
 
+    override fun onListenerConnected() {
+        // Rebuild reply actions after a process restart without replaying speech or AI requests.
+        val active = runCatching { activeNotifications }.getOrNull() ?: return
+        MessageHub.messages.clear()
+        active.filter { Rules.isWhatsApp(it.packageName) }.sortedBy { it.postTime }
+            .forEach { collect(it, restoring = true) }
+    }
+
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        MessageHub.expire(sbn.key)
+        if (Rules.isWhatsApp(sbn.packageName)) MessageHub.expire(sbn.key)
     }
 
     override fun onListenerDisconnected() {
@@ -36,7 +44,12 @@ class ReadAloudService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null || !Rules.isWhatsApp(sbn.packageName)) return
+        if (sbn != null && Rules.isWhatsApp(sbn.packageName)) collect(sbn, restoring = false)
+    }
+
+    private fun collect(sbn: StatusBarNotification, restoring: Boolean) {
+        val previous = MessageHub.messages.firstOrNull { it.chatKey == sbn.key }
+        MessageHub.expire(sbn.key)
         val notification = sbn.notification
         val skip = Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT
         if (notification.flags and skip != 0) return
@@ -46,7 +59,7 @@ class ReadAloudService : NotificationListenerService() {
         val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return
         if (Rules.isSummaryText(text)) return
-        if (!recent.add("${sbn.key}|${notification.`when`}|$text")) return
+        val fresh = recent.add("${sbn.key}|${notification.`when`}|$text")
 
         var replyAction: Notification.Action? = null
         var replyInput: RemoteInput? = null
@@ -56,8 +69,14 @@ class ReadAloudService : NotificationListenerService() {
             replyInput = input
             break
         }
+        if (!fresh && previous != null && previous.sender == sender && previous.text == text &&
+            previous.replyIntent == replyAction?.actionIntent && previous.replyInput?.resultKey == replyInput?.resultKey) {
+            MessageHub.messages.add(0, previous)
+            return
+        }
         val message = MessageHub.add(sbn.key, sender, text, replyAction?.actionIntent, replyInput)
 
+        if (restoring || !fresh) return
         val settings = Settings(this)
         if (settings.androidAuto && message.canReply) {
             CarNotifier.show(this, message, null)
@@ -77,6 +96,7 @@ class ReadAloudService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        MessageHub.messages.clear()
         speaker?.shutdown()
         speaker = null
         super.onDestroy()

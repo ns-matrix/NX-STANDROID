@@ -27,6 +27,7 @@ class Speaker(context: Context) {
     private val routes = mutableMapOf<String, Pair<File, AudioRoute>>()
     private var player: MediaPlayer? = null
     private var ready = false
+    private var waiting: Pair<String, AudioRoute>? = null
     private var tts: TextToSpeech? = null
 
     private val attributes = AudioAttributes.Builder()
@@ -59,13 +60,18 @@ class Speaker(context: Context) {
                     }
                 })
                 ready = true
+                waiting?.let { say(it.first, it.second) }
+                waiting = null
             }
         }
     }
 
     fun say(text: String, route: AudioRoute) {
         if (route == AudioRoute.BLUETOOTH && AudioDevices.bluetooth(audio) == null) return
-        if (!ready) return
+        if (!ready) {
+            waiting = text to route
+            return
+        }
         val id = "say-${System.nanoTime()}"
         val file = File(app.cacheDir, "$id.wav")
         routes[id] = file to route
@@ -89,6 +95,10 @@ class Speaker(context: Context) {
             playNext()
         }
         try {
+            if (route == AudioRoute.BLUETOOTH && AudioDevices.bluetooth(audio) == null) {
+                done()
+                return
+            }
             next.setAudioAttributes(attributes)
             next.setDataSource(file.path)
             next.setOnCompletionListener { done() }
@@ -110,6 +120,10 @@ class Speaker(context: Context) {
     fun shutdown() {
         player?.release()
         player = null
+        waiting = null
+        routes.values.forEach { it.first.delete() }
+        routes.clear()
+        queue.forEach { it.first.delete() }
         queue.clear()
         tts?.shutdown()
         tts = null
