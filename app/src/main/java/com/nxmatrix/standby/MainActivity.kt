@@ -122,17 +122,19 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            Text("WhatsApp read-aloud", style = MaterialTheme.typography.titleMedium)
-            Toggle("Read messages on Bluetooth audio", readAloud) {
-                readAloud = it
-                settings.readAloud = it
-            }
-            Toggle("Say only the sender's name", senderOnly) {
-                senderOnly = it
-                settings.senderOnly = it
-            }
-            Permission("Notification access", listener) {
-                open(Intent(SystemSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            if (BuildConfig.READ_ALOUD) {
+                Text("WhatsApp read-aloud", style = MaterialTheme.typography.titleMedium)
+                Toggle("Read messages on Bluetooth audio", readAloud) {
+                    readAloud = it
+                    settings.readAloud = it
+                }
+                Toggle("Say only the sender's name", senderOnly) {
+                    senderOnly = it
+                    settings.senderOnly = it
+                }
+                Permission("Notification access", listener) {
+                    open(Intent(SystemSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
             }
 
             Text("Gemini Live", style = MaterialTheme.typography.titleMedium)

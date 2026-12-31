@@ -14,13 +14,21 @@ An iPhone-StandBy-style screen for Android, written in Kotlin and Jetpack Compos
 ## Get the APK
 
 Push this project to GitHub. Open **Actions > Build APK**, open the finished run and
-download `nx-standby-debug-apk`. Unzip it and install `app-debug.apk` on your phone.
+download `nx-standby-debug-apk`. Unzip it and install `app-full-debug.apk` on your phone.
 
-To build locally, open the folder in Android Studio, or run `./gradlew assembleDebug`
+To build locally, open the folder in Android Studio, or run `./gradlew assembleFullDebug`
 (needs JDK 17 and Android SDK 35).
 
 Each GitHub build is signed with a new debug key. To install a newer build, uninstall
 the old one first, or build on your own computer, where the key stays the same.
+
+## If the app will not install
+
+Google Play Protect can block a sideloaded APK that declares notification access.
+
+- `nx-standby-lite-apk` has no WhatsApp read-aloud and no notification access.
+- To keep read-aloud, install the full APK from a computer with USB debugging on:
+  `adb install -r app-full-debug.apk`
 
 ## First-time setup on the phone
 

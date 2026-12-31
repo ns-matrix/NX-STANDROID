@@ -18,6 +18,20 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    // "lite" has no notification listener, so Play Protect has less reason to block it.
+    flavorDimensions += "features"
+    productFlavors {
+        create("full") {
+            dimension = "features"
+            buildConfigField("boolean", "READ_ALOUD", "true")
+        }
+        create("lite") {
+            dimension = "features"
+            buildConfigField("boolean", "READ_ALOUD", "false")
+        }
     }
 
     compileOptions {
