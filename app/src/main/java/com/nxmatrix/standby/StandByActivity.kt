@@ -104,7 +104,8 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         }
     }
 
-    private fun canListen() = settings.wakeEnabled && granted(Manifest.permission.RECORD_AUDIO) &&
+    private fun canListen() = com.nxmatrix.standby.audio.Speaker.activePlayers.intValue == 0 &&
+        settings.wakeEnabled && granted(Manifest.permission.RECORD_AUDIO) &&
         hasWindowFocus() && !isLocked() && !busy && !speaking && live == null &&
         !showPicker && speechTarget == null &&
         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
@@ -231,7 +232,14 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                LaunchedEffect(busy, speaking, live, locked, showPicker, asking) { syncWake() }
+                val playingCount = com.nxmatrix.standby.audio.Speaker.activePlayers.intValue
+                LaunchedEffect(busy, speaking, live, locked, showPicker, asking, playingCount) {
+                    if (playingCount > (if (speaking) 1 else 0) && asking) {
+                        cancelVoice()
+                        notice = "Other audio interrupted confirmation. Nothing sent."
+                    }
+                    syncWake()
+                }
                 val activeIds = MessageHub.messages.map { it.id }
                 LaunchedEffect(activeIds) {
                     drafts.keys.retainAll(activeIds.toSet())
@@ -289,7 +297,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         if (!fire) return
         when {
             live != null -> live?.stop()
-            speaking -> speaker.stop()
+            speaking -> { cancelVoice(); speaker.stop() }
             settings.gestureLive -> toggleLive()
             else -> speak(null, false)
         }
@@ -778,6 +786,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     override fun toggleLive() {
         if (speaking) {
+            cancelVoice()
             speaker.stop()
             return
         }

@@ -20,6 +20,19 @@ import java.util.Locale
  * Use from the main thread.
  */
 class Speaker(context: Context, private val playing: (Boolean) -> Unit = {}) {
+    companion object {
+        // Includes notification read-aloud from the other Speaker instance.
+        val activePlayers = androidx.compose.runtime.mutableIntStateOf(0)
+    }
+
+    private var audible = false
+    private fun updatePlayback(value: Boolean) {
+        if (audible == value) return
+        audible = value
+        activePlayers.intValue += if (value) 1 else -1
+        playing(value)
+    }
+
     private val app = context.applicationContext
     private val audio = app.getSystemService(AudioManager::class.java)
     private val main = Handler(Looper.getMainLooper())
@@ -94,7 +107,7 @@ class Speaker(context: Context, private val playing: (Boolean) -> Unit = {}) {
         currentFile = file
         fun done() {
             if (player !== next) return
-            playing(false)
+            updatePlayback(false)
             currentFile = null
             next.release()
             file.delete()
@@ -123,7 +136,7 @@ class Speaker(context: Context, private val playing: (Boolean) -> Unit = {}) {
             }
             audio.requestAudioFocus(focus)
             next.start()
-            playing(true)
+            updatePlayback(true)
         } catch (e: Exception) {
             done()
         }
@@ -131,7 +144,7 @@ class Speaker(context: Context, private val playing: (Boolean) -> Unit = {}) {
 
     fun stop() {
         tts?.stop()
-        playing(false)
+        updatePlayback(false)
         currentFile?.delete()
         currentFile = null
         player?.release()

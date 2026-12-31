@@ -79,7 +79,7 @@ class WakeListener(
             if (words.isNotBlank()) {
                 errors = 0
                 heard(words)
-                if (!active) return
+                if (!active || generation != token + 1) return
             }
             if (error in listOf(0, SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
                 errors = 0
@@ -107,8 +107,8 @@ class WakeListener(
         })
         handler.postDelayed({
             if (generation == token) {
-                engine.cancel()
                 finish("", SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                if (recognizer === engine) engine.cancel()
             }
         }, if (followUp == null) 30000L else 14000L)
         runCatching {
