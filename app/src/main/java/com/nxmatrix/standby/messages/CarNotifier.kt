@@ -95,7 +95,10 @@ object CarNotifier {
         val suggestion = intent.getStringExtra(EXTRA_SUGGESTION)
         if (suggestion != null && Helpers.meansSendSuggestion(text)) text = suggestion
         val message = MessageHub.find(id)
-        if (message == null || !MessageHub.reply(context, message, text)) {
+        val sent = message != null && MessageHub.reply(context, message, text)
+        if (sent) {
+            com.nxmatrix.standby.DayLog.add(context, "Replied to ${message?.sender} on WhatsApp")
+        } else {
             Toast.makeText(context, "Reply could not be sent", Toast.LENGTH_LONG).show()
         }
     }

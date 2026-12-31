@@ -29,7 +29,7 @@ object Assistant {
             .put(turn("system", system))
             .put(turn("user", "From ${message.sender}: ${message.text}"))
         background(done) {
-            complete(settings, messages, null).optString("content").trim()
+            content(complete(settings, messages, null)).trim()
                 .ifEmpty { error("The AI returned an empty reply") }
         }
     }
@@ -45,11 +45,11 @@ object Assistant {
             .put(turn("system", Tools.instructions()))
             .put(turn("user", text))
         background(done) {
-            repeat(4) {
+            repeat(8) {
                 val answer = complete(settings, messages, Tools.forOpenAi())
                 val calls = answer.optJSONArray("tool_calls")
                 if (calls == null || calls.length() == 0) {
-                    return@background answer.optString("content").ifBlank { "No answer returned" }
+                    return@background content(answer).ifBlank { "No answer returned" }
                 }
                 messages.put(answer)
                 for (i in 0 until calls.length()) {
@@ -63,6 +63,10 @@ object Assistant {
             "Tool limit reached. Check the board before retrying."
         }
     }
+
+    // optString would turn a JSON null into the text "null".
+    private fun content(message: JSONObject) =
+        if (message.isNull("content")) "" else message.optString("content")
 
     private fun turn(role: String, content: String) =
         JSONObject().put("role", role).put("content", content)

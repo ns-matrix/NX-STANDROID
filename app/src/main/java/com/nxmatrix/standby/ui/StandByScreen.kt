@@ -365,9 +365,9 @@ private fun BoardPage(actions: ScreenActions) {
         item {
             Text("My board  ·  ${entries.count { it.kind == "task" && !it.done }} pending",
                 fontSize = 21.sp, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value, { value = it }, Modifier.weight(1f),
-                    label = { Text("Write something") }, maxLines = 3)
+            OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(),
+                label = { Text("Write something") }, maxLines = 3)
+            Row {
                 listOf("note", "task", "widget").forEach { kind ->
                     TextButton(enabled = value.isNotBlank(), onClick = {
                         feedback = Board.add(kind, value, every = every)
@@ -387,26 +387,28 @@ private fun BoardPage(actions: ScreenActions) {
         items(entries, key = { it.id }) { entry ->
             Surface(Modifier.fillMaxWidth().animateItem(), shape = RoundedCornerShape(16.dp),
                 color = Color(0xEE111D2C)) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                Column(Modifier.padding(12.dp)) {
+                    Column(Modifier.fillMaxWidth()) {
                         val due = if (entry.due > 0) DateFormat.format(" · d MMM HH:mm", entry.due) else ""
                         Text(entry.kind.uppercase() + due + if (entry.done) " · DONE" else "",
                             color = Color(0xFF81E6D9), fontSize = 12.sp)
                         Text(entry.text, color = if (entry.done) Color.Gray else Color.White)
                     }
-                    if (entry.kind == "task") {
-                        // Type the progress in the box above, then tap this.
-                        if (!entry.done) {
-                            TextButton(enabled = value.isNotBlank(), onClick = {
-                                feedback = Board.update(entry.id, value)
-                                value = ""
-                            }) { Text("Log update") }
+                    Row {
+                        if (entry.kind == "task") {
+                            // Type the progress in the box above, then tap this.
+                            if (!entry.done) {
+                                TextButton(enabled = value.isNotBlank(), onClick = {
+                                    feedback = Board.update(entry.id, value)
+                                    value = ""
+                                }) { Text("Log update") }
+                            }
+                            TextButton(onClick = { feedback = Board.complete(entry.id, !entry.done) }) {
+                                Text(if (entry.done) "Reopen" else "Complete")
+                            }
                         }
-                        TextButton(onClick = { feedback = Board.complete(entry.id, !entry.done) }) {
-                            Text(if (entry.done) "Reopen" else "Complete")
-                        }
+                        TextButton(onClick = { Board.remove(entry); feedback = "Removed" }) { Text("Remove") }
                     }
-                    TextButton(onClick = { Board.remove(entry); feedback = "Removed" }) { Text("Remove") }
                 }
             }
         }
@@ -417,7 +419,11 @@ private fun BoardPage(actions: ScreenActions) {
 private fun AnswerCard(text: String, actions: ScreenActions, modifier: Modifier) {
     Surface(modifier.padding(12.dp).fillMaxWidth(), color = Color(0xF2111D2C), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(14.dp)) {
-            Text(text, Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()), color = Color.White)
+            Text(
+                text,
+                Modifier.weight(1f, fill = false).heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
+                color = Color.White,
+            )
             Row {
                 TextButton(onClick = actions::closeAnswer) { Text("Close") }
                 TextButton(onClick = actions::shareAnswer) { Text("Share") }

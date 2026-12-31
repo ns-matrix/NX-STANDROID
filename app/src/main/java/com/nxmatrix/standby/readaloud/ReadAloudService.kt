@@ -80,7 +80,7 @@ class ReadAloudService : NotificationListenerService() {
         val settings = Settings(this)
         if (settings.androidAuto && message.canReply) {
             CarNotifier.show(this, message, null)
-            if (settings.aiReady) {
+            if (settings.carSuggestions && settings.aiReady) {
                 Assistant.draftReply(settings, message) { result ->
                     result.onSuccess { if (MessageHub.find(message.id) === message) CarNotifier.show(this, message, it) }
                 }

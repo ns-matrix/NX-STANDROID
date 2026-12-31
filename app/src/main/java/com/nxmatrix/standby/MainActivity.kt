@@ -130,6 +130,9 @@ class MainActivity : ComponentActivity() {
                     settings.androidAuto = it
                     if (it) askNotifications()
                 }
+                Toggle("Suggest car replies (sends each message to your AI)", settings.carSuggestions) {
+                    settings.carSuggestions = it
+                }
                 Text(
                     "Voice output (Auto, Bluetooth or Phone) is chosen on the StandBy screen.",
                     style = MaterialTheme.typography.bodySmall,

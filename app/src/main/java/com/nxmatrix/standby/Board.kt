@@ -137,6 +137,17 @@ object Board {
         return "Update recorded"
     }
 
+    /** Replaces the replied notification, which Android may otherwise leave spinning. */
+    fun acknowledge(id: String, result: String) {
+        if (!enabled()) return
+        val notification = Notification.Builder(app, CHANNEL)
+            .setSmallIcon(R.drawable.ic_standby).setContentTitle(result)
+            .setOnlyAlertOnce(true).setTimeoutAfter(4_000).build()
+        try {
+            notifications.notify(id, 1, notification)
+        } catch (_: SecurityException) { /* Permission revoked. */ }
+    }
+
     private fun checkIn(index: Int) {
         val item = entries[index]
         // Schedule the next one first, so a blocked notification does not end the series.
@@ -156,6 +167,7 @@ object Board {
         )
         val action = Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Update", answer)
             .addRemoteInput(RemoteInput.Builder(KEY_UPDATE).setLabel("How is it going?").build())
+            .apply { if (android.os.Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true) }
             .build()
         val open = PendingIntent.getActivity(
             app, 0, Intent(app, StandByActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
@@ -200,7 +212,8 @@ class ReminderReceiver : BroadcastReceiver() {
         if (action.startsWith(Board.UPDATE)) {
             val text = RemoteInput.getResultsFromIntent(intent)
                 ?.getCharSequence(Board.KEY_UPDATE)?.toString() ?: return
-            Board.update(action.removePrefix(Board.UPDATE), text)
+            val id = action.removePrefix(Board.UPDATE)
+            Board.acknowledge(id, Board.update(id, text))
         } else {
             Board.fire(action)
         }

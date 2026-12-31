@@ -97,6 +97,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private var panelUrl by mutableStateOf<String?>(null)
     private var answer by mutableStateOf<String?>(null)
     private var lastFace = 0L
+    private var showedRecord = false
     private val handler = Handler(Looper.getMainLooper())
     private val calm = Runnable { mood = Mood.NEUTRAL }
     private var tracker: FaceTracker? = null
@@ -221,6 +222,8 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     override fun onStop() {
         Board.onCheckIn = null
+        handler.removeCallbacks(calm)
+        mood = Mood.NEUTRAL
         live?.stop()
         tracker?.stop()
         tracker = null
@@ -560,12 +563,13 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             return
         }
         busy = true
+        showedRecord = false
         notice = "Thinking..."
         Assistant.command(settings, text, this) { result ->
             busy = false
             result.onSuccess {
                 notice = null
-                answer = it
+                answer = if (showedRecord) "$it\n\n${DayLog.today(this)}" else it
                 if (live == null && !isLocked()) speaker.say(it.take(600), route)
             }.onFailure {
                 showMood(Mood.SAD)
@@ -632,7 +636,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                 }
             }
             "record_update" -> Board.update(args.optString("id"), args.optString("text"))
-            "show_day_record" -> DayLog.today(this).also { answer = it }
+            "show_day_record" -> DayLog.today(this).also {
+                showedRecord = true
+                answer = it
+            }
             "web_search" -> {
                 val query = args.optString("query").trim()
                 if (query.isEmpty()) return "Nothing to search"

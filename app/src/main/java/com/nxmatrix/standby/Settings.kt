@@ -36,6 +36,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("androidAuto", false)
         set(value) = prefs.edit().putBoolean("androidAuto", value).apply()
 
+    /** Sends each incoming message to the AI for a car suggestion. Off unless chosen. */
+    var carSuggestions: Boolean
+        get() = prefs.getBoolean("carSuggestions", false)
+        set(value) = prefs.edit().putBoolean("carSuggestions", value).apply()
+
     var eyeFollows: Boolean
         get() = prefs.getBoolean("eyeFollows", false)
         set(value) = prefs.edit().putBoolean("eyeFollows", value).apply()
