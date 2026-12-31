@@ -17,6 +17,13 @@ import org.json.JSONObject
 /** Client for any OpenAI-compatible chat completions API. */
 object Assistant {
     private val http = OkHttpClient.Builder().callTimeout(60, TimeUnit.SECONDS).build()
+    @Volatile private var session = 0L
+
+    fun cancelSession() {
+        session++
+        http.dispatcher.cancelAll()
+    }
+
     private val main = Handler(Looper.getMainLooper())
 
     fun draftReply(settings: Settings, message: Message, done: (Result<String>) -> Unit) {
@@ -40,25 +47,27 @@ object Assistant {
         done: (Result<String>) -> Unit,
     ) {
         val messages = JSONArray()
-            .put(turn("system", "You run a phone StandBy screen. Use tools when useful. Be brief."))
+            .put(turn("system", Tools.instructions()))
             .put(turn("user", text))
+        val token = session
         background(done) {
             repeat(4) {
+                if (token != session) error("Session ended")
                 val answer = complete(settings, messages, Tools.forOpenAi())
                 val calls = answer.optJSONArray("tool_calls")
                 if (calls == null || calls.length() == 0) {
-                    return@background answer.optString("content").ifBlank { "Done" }
+                    return@background answer.optString("content").ifBlank { "No answer returned" }
                 }
                 messages.put(answer)
                 for (i in 0 until calls.length()) {
                     val call = calls.getJSONObject(i)
                     val function = call.getJSONObject("function")
                     val args = JSONObject(function.optString("arguments").ifBlank { "{}" })
-                    val result = onMain { tools.run(function.getString("name"), args) }
+                    val result = onMain { check(token == session); tools.run(function.getString("name"), args) }
                     messages.put(turn("tool", result).put("tool_call_id", call.getString("id")))
                 }
             }
-            "Done"
+            "Tool limit reached. Check the board before retrying."
         }
     }
 
@@ -71,7 +80,7 @@ object Assistant {
         if (tools != null) body.put("tools", tools)
         val request = Request.Builder()
             .url(url)
-            .header("Authorization", "Bearer ${settings.aiKey}")
+            .apply { if (settings.aiKey.isNotBlank()) header("Authorization", "Bearer ${settings.aiKey}") }
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         http.newCall(request).execute().use { response ->

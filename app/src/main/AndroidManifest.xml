@@ -2,13 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Lets the charge watcher open the StandBy screen from the background. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -19,6 +21,7 @@
 
     <!-- Needed to read the names of apps that offer widgets (Android 11+). -->
     <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
         <!-- Without this, Android 11+ hides the text-to-speech engine. -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
@@ -34,6 +37,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <receiver android:name=".ReminderReceiver" android:exported="false" />
 
         <activity
             android:name=".MainActivity"
@@ -57,12 +61,8 @@
 
         <service
             android:name=".charging.ChargeWatchService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Opens the standby clock when the user connects a charger" />
-        </service>
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
 
         <receiver
             android:name=".messages.CarReplyReceiver"

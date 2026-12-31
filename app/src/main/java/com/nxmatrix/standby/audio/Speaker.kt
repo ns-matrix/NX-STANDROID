@@ -19,14 +19,30 @@ import java.util.Locale
  * with MediaPlayer, because TextToSpeech alone cannot choose a device.
  * Use from the main thread.
  */
-class Speaker(context: Context) {
+class Speaker(context: Context, private val playing: (Boolean) -> Unit = {}) {
+    companion object {
+        // Includes notification read-aloud from the other Speaker instance.
+        val activePlayers = androidx.compose.runtime.mutableIntStateOf(0)
+    }
+
+    private var audible = false
+    private fun updatePlayback(value: Boolean) {
+        if (audible == value) return
+        audible = value
+        activePlayers.intValue += if (value) 1 else -1
+        playing(value)
+    }
+
     private val app = context.applicationContext
     private val audio = app.getSystemService(AudioManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private val queue = ArrayDeque<Pair<File, AudioRoute>>()
     private val routes = mutableMapOf<String, Pair<File, AudioRoute>>()
     private var player: MediaPlayer? = null
+    private var currentFile: File? = null
+    private val callbacks = mutableMapOf<String, () -> Unit>()
     private var ready = false
+    private var waiting: Pair<String, AudioRoute>? = null
     private var tts: TextToSpeech? = null
 
     private val attributes = AudioAttributes.Builder()
@@ -59,14 +75,21 @@ class Speaker(context: Context) {
                     }
                 })
                 ready = true
+                waiting?.let { say(it.first, it.second) }
+                waiting = null
             }
         }
     }
 
-    fun say(text: String, route: AudioRoute) {
-        if (!ready) return
+    fun say(text: String, route: AudioRoute, after: (() -> Unit)? = null) {
+        if (route == AudioRoute.BLUETOOTH && AudioDevices.bluetooth(audio) == null) return
+        if (!ready) {
+            if (after == null) waiting = text to route
+            return
+        }
         val id = "say-${System.nanoTime()}"
         val file = File(app.cacheDir, "$id.wav")
+        if (after != null) callbacks[file.name] = after
         routes[id] = file to route
         if (tts?.synthesizeToFile(text, null, file, id) != TextToSpeech.SUCCESS) {
             routes.remove(id)
@@ -81,16 +104,28 @@ class Speaker(context: Context) {
         }
         val next = MediaPlayer()
         player = next
+        currentFile = file
         fun done() {
+            if (player !== next) return
+            updatePlayback(false)
+            currentFile = null
             next.release()
             file.delete()
             player = null
             playNext()
         }
         try {
+            if (route == AudioRoute.BLUETOOTH && AudioDevices.bluetooth(audio) == null) {
+                done()
+                return
+            }
             next.setAudioAttributes(attributes)
             next.setDataSource(file.path)
-            next.setOnCompletionListener { done() }
+            next.setOnCompletionListener {
+                val callback = callbacks.remove(file.name)
+                done()
+                callback?.invoke()
+            }
             next.setOnErrorListener { _, _, _ ->
                 done()
                 true
@@ -101,15 +136,30 @@ class Speaker(context: Context) {
             }
             audio.requestAudioFocus(focus)
             next.start()
+            updatePlayback(true)
         } catch (e: Exception) {
             done()
         }
     }
 
-    fun shutdown() {
+    fun stop() {
+        tts?.stop()
+        updatePlayback(false)
+        currentFile?.delete()
+        currentFile = null
         player?.release()
         player = null
+        waiting = null
+        routes.values.forEach { it.first.delete() }
+        callbacks.clear()
+        routes.clear()
+        queue.forEach { it.first.delete() }
         queue.clear()
+        audio.abandonAudioFocusRequest(focus)
+    }
+
+    fun shutdown() {
+        stop()
         tts?.shutdown()
         tts = null
         ready = false

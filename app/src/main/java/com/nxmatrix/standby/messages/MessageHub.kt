@@ -21,7 +21,11 @@ data class Message(
 /** Recent WhatsApp messages, kept in memory only. Use from the main thread. */
 object MessageHub {
     val messages = mutableStateListOf<Message>()
-    private var nextId = 1
+    private var nextId = kotlin.random.Random.nextInt(1, Int.MAX_VALUE / 2)
+
+    fun expire(key: String) {
+        messages.removeAll { it.chatKey == key }
+    }
 
     fun add(
         chatKey: String,
@@ -31,6 +35,7 @@ object MessageHub {
         replyInput: RemoteInput?,
     ): Message {
         val message = Message(nextId++, chatKey, sender, text, replyIntent, replyInput)
+        expire(chatKey)
         messages.add(0, message)
         while (messages.size > 10) messages.removeAt(messages.lastIndex)
         return message
@@ -42,14 +47,15 @@ object MessageHub {
     fun reply(context: Context, message: Message, text: String): Boolean {
         val intent = message.replyIntent ?: return false
         val input = message.replyInput ?: return false
-        if (text.isBlank()) return false
+        if (text.isBlank() || find(message.id) !== message) return false
         val fill = Intent()
         val results = Bundle().apply { putCharSequence(input.resultKey, text) }
         RemoteInput.addResultsToIntent(arrayOf(input), fill, results)
         return try {
             intent.send(context, 0, fill)
+            expire(message.chatKey)
             true
-        } catch (e: PendingIntent.CanceledException) {
+        } catch (e: Exception) {
             false
         }
     }

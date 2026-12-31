@@ -8,12 +8,48 @@ class Settings(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    var shareCue: Boolean
+        get() = prefs.getBoolean("shareCue", false)
+        set(value) = prefs.edit().putBoolean("shareCue", value).apply()
+
+    var wave: Boolean
+        get() = prefs.getBoolean("wave", true)
+        set(value) = prefs.edit().putBoolean("wave", value).apply()
+
+    var departure: Boolean
+        get() = prefs.getBoolean("departure", true)
+        set(value) = prefs.edit().putBoolean("departure", value).apply()
+
+    var journal: Boolean
+        get() = prefs.getBoolean("journal", false)
+        set(value) = prefs.edit().putBoolean("journal", value).apply()
+
+    var greet: Boolean
+        get() = prefs.getBoolean("greet", false)
+        set(value) = prefs.edit().putBoolean("greet", value).apply()
+
+    var wakeEnabled: Boolean
+        get() = prefs.getBoolean("wakeEnabled", false)
+        set(value) = prefs.edit().putBoolean("wakeEnabled", value).apply()
+
+    var wakePhrase: String
+        get() = prefs.getString("wakePhrase", null).orEmpty().ifBlank { "Hey Nova" }
+        set(value) = prefs.edit().putString("wakePhrase", value.trim()).apply()
+
+    var gestures: Boolean
+        get() = prefs.getBoolean("gestures", false)
+        set(value) = prefs.edit().putBoolean("gestures", value).apply()
+
+    var gestureLive: Boolean
+        get() = prefs.getBoolean("gestureLive", false)
+        set(value) = prefs.edit().putBoolean("gestureLive", value).apply()
+
     var autoLaunch: Boolean
         get() = prefs.getBoolean("autoLaunch", false)
         set(value) = prefs.edit().putBoolean("autoLaunch", value).apply()
 
     var landscapeOnly: Boolean
-        get() = prefs.getBoolean("landscapeOnly", true)
+        get() = prefs.getBoolean("landscapeOnly", false)
         set(value) = prefs.edit().putBoolean("landscapeOnly", value).apply()
 
     var readAloud: Boolean
@@ -69,7 +105,7 @@ class Settings(context: Context) {
         get() = prefs.getString("aiModel", "").orEmpty()
         set(value) = prefs.edit().putString("aiModel", value.trim()).apply()
 
-    val aiReady: Boolean get() = aiKey.isNotEmpty() && aiModel.isNotEmpty()
+    val aiReady: Boolean get() = aiBaseUrl.isNotBlank() && aiModel.isNotEmpty()
 
     var widgetIds: List<Int>
         get() = prefs.getString("widgetIds", "").orEmpty()

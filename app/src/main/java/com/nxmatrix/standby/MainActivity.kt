@@ -50,6 +50,30 @@ class MainActivity : ComponentActivity() {
     /** Bumped on resume so permission labels are re-read after returning from system screens. */
     private var refresh by mutableIntStateOf(0)
 
+    private val exportLog = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) {
+            val success = runCatching {
+                checkNotNull(contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use {
+                    it.write(Journal.read(this, true))
+                }
+            }.isSuccess
+            Toast.makeText(this, if (success) "Journal exported" else "Export failed", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val chooseMusic = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+            val old = prefs.getString("folder", null)
+            prefs.edit().putString("folder", uri.toString()).apply()
+            if (old != null && old != uri.toString()) runCatching {
+                contentResolver.releasePersistableUriPermission(Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            refresh++
+        }.onFailure { Toast.makeText(this, "Choose a readable music folder", Toast.LENGTH_LONG).show() }
+    }
+
     private val requestPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
 
@@ -88,9 +112,12 @@ class MainActivity : ComponentActivity() {
         ) {
             Text("NX StandBy", style = MaterialTheme.typography.headlineMedium)
             Button(
-                onClick = { startActivity(Intent(this@MainActivity, StandByActivity::class.java)) },
+                onClick = {
+                    if (ChargeWatchService.plugged(this@MainActivity)) startActivity(Intent(this@MainActivity, StandByActivity::class.java))
+                    else Toast.makeText(this@MainActivity, "Connect a charger to start StandBy", Toast.LENGTH_LONG).show()
+                },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Open StandBy now") }
+            ) { Text("Open StandBy while charging") }
 
             Heading("Screen")
             Toggle("Open when charger is connected", settings.autoLaunch) {
@@ -115,6 +142,61 @@ class MainActivity : ComponentActivity() {
                 if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
             }
             Permission("Camera", camera) { requestPermission.launch(Manifest.permission.CAMERA) }
+            Heading("Presence and privacy")
+            Toggle("Wave to start Gemini Live", settings.wave) {
+                settings.wave = it
+                if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
+            }
+            Toggle("Mute after 2 seconds away · exit after 15 seconds", settings.departure) {
+                settings.departure = it
+                if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
+            }
+            Toggle("Ask what I’m working on when I arrive", settings.greet) { settings.greet = it }
+            Toggle("Let AI answer questions about the latest visible cue", settings.shareCue) { settings.shareCue = it }
+            Text("Shares one event label with your AI provider on request. Your private journal stays on the phone.", style = MaterialTheme.typography.bodySmall)
+            Toggle("Save visible cues and spoken check-ins locally", settings.journal) { settings.journal = it }
+            Text("Wave beside your face to start Gemini Live. Microphone audio goes to Google while live. Say “check in I’m working” after your wake phrase. No images or recordings are saved.", style = MaterialTheme.typography.bodySmall)
+            var log by remember { mutableStateOf<String?>(null) }
+            Row {
+                OutlinedButton(onClick = { log = if (log == null) Journal.read(this@MainActivity) else null }) {
+                    Text(if (log == null) "View journal" else "Hide journal")
+                }
+                if (log != null) OutlinedButton(onClick = {
+                    Journal.clear(this@MainActivity)
+                    log = ""
+                }) { Text("Clear journal") }
+            }
+            if (!log.isNullOrEmpty()) OutlinedButton(onClick = { exportLog.launch("NX-observations.txt") }) {
+                Text("Export text file")
+            }
+            log?.let { androidx.compose.foundation.text.selection.SelectionContainer { Text(it.ifBlank { "No events" }) } }
+            Heading("Calls and music")
+            Permission("Look up saved contacts", granted(Manifest.permission.READ_CONTACTS)) {
+                requestPermission.launch(Manifest.permission.READ_CONTACTS)
+            }
+            Permission("Dial after voice confirmation", granted(Manifest.permission.CALL_PHONE)) {
+                requestPermission.launch(Manifest.permission.CALL_PHONE)
+            }
+            OutlinedButton(onClick = {
+                open(Intent(Intent.ACTION_INSERT, android.provider.ContactsContract.Contacts.CONTENT_URI))
+            }) { Text("Add contact") }
+            OutlinedButton(onClick = { chooseMusic.launch(null) }) {
+                Text(if (getSharedPreferences("settings", MODE_PRIVATE).contains("folder")) "Change music folder" else "Choose music folder")
+            }
+            Text("Use “call Priya”, “WhatsApp video call Priya”, “play music” or “pause music”. Anyone in earshot can issue voice commands.", style = MaterialTheme.typography.bodySmall)
+            Heading("Voice activation")
+            Toggle("Listen for wake phrase while unlocked", settings.wakeEnabled) {
+                settings.wakeEnabled = it
+                if (it && !mic) requestPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
+            Field("Wake phrase", settings.wakePhrase) { settings.wakePhrase = it }
+            Text("Android 12+ with offline recognition. Say your phrase followed by a command, or Go live for Gemini. Uses the microphone and battery while StandBy is open. Anyone nearby can speak commands. Replies are read aloud.", style = MaterialTheme.typography.bodySmall)
+            Toggle("Hands-free head tilt", settings.gestures) {
+                settings.gestures = it
+                if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
+            }
+            Toggle("Use Gemini Live for head tilt", settings.gestureLive) { settings.gestureLive = it }
+            Text("On unlocked Home, face forward, tilt your head sideways for one second, then straighten. Repeat to stop playback or Live. Otherwise Speak uses Android speech recognition and reads AI answers aloud.", style = MaterialTheme.typography.bodySmall)
             Field("Web page (https)", settings.webUrl) { settings.webUrl = it }
 
             if (BuildConfig.READ_ALOUD) {
@@ -136,11 +218,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            Heading("AI replies and typed commands (OpenAI-compatible)")
+            Heading("AI replies, voice and typed commands (OpenAI-compatible)")
             Field("Base URL", settings.aiBaseUrl) { settings.aiBaseUrl = it }
-            Field("API key", settings.aiKey, secret = true) { settings.aiKey = it }
+            Field("API key (optional for keyless servers)", settings.aiKey, secret = true) { settings.aiKey = it }
             Field("Model name", settings.aiModel) { settings.aiModel = it }
 
+            Permission("Reminder notifications", Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)) { askNotifications() }
             Heading("Voice (Gemini Live)")
             Field("Gemini API key", settings.apiKey, secret = true) { settings.apiKey = it }
             Field("Gemini model", settings.model) { settings.model = it }
