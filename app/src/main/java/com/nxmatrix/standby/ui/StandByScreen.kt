@@ -3,21 +3,38 @@ package com.nxmatrix.standby.ui
 import android.appwidget.AppWidgetHostView
 import android.text.format.DateFormat
 import android.view.ViewGroup
-import androidx.compose.foundation.ExperimentalFoundationApi
+import android.widget.FrameLayout
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,32 +42,68 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.nxmatrix.standby.live.AiEyeState
+import com.nxmatrix.standby.logic.Gaze
+import com.nxmatrix.standby.messages.Message
 import java.util.Date
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+val PAGES = listOf("home", "widgets", "web", "messages")
+
+/** Everything the screen shows. */
+data class ScreenState(
+    val widgetIds: List<Int>,
+    val ai: AiEyeState,
+    val level: Float,
+    val gaze: Gaze?,
+    val theme: Int,
+    val notice: String?,
+    val audioLabel: String,
+    val webUrl: String?,
+    val messages: List<Message>,
+    val drafts: Map<Int, String>,
+)
+
+/** Everything the user can do. */
+interface ScreenActions {
+    fun widgetView(id: Int): AppWidgetHostView?
+    fun addWidget()
+    fun removeWidget(id: Int)
+    fun toggleLive()
+    fun cycleAudio()
+    fun nextTheme()
+    fun command(text: String)
+    fun draft(message: Message)
+    fun editDraft(id: Int, text: String)
+    fun send(message: Message)
+}
 
 @Composable
-fun StandByScreen(
-    widgetIds: List<Int>,
-    state: AiEyeState,
-    level: Float,
-    message: String?,
-    createWidgetView: (Int) -> AppWidgetHostView?,
-    onAddWidget: () -> Unit,
-    onRemoveWidget: (Int) -> Unit,
-    onToggleLive: () -> Unit,
-) {
-    val context = LocalContext.current
+fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions) {
+    var happy by remember { mutableStateOf(false) }
+    var pokes by remember { mutableLongStateOf(0L) }
+    // Smile for a moment when tapped or when a new message arrives.
+    LaunchedEffect(pokes, state.messages.firstOrNull()?.id) {
+        if (pokes > 0 || state.messages.isNotEmpty()) {
+            happy = true
+            delay(1800)
+            happy = false
+        }
+    }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -58,94 +111,189 @@ fun StandByScreen(
             delay(1000 - now % 1000)
         }
     }
-    val timeFormat = remember { DateFormat.getTimeFormat(context) }
     // Nudge the layout every minute to reduce OLED burn-in.
     val shift = ((now / 60_000) % 5).toInt() - 2
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AiEye(state, level, Modifier.fillMaxSize())
-        Row(
-            modifier = Modifier.fillMaxSize().padding(24.dp).offset(shift.dp, shift.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            WidgetPanel(
-                widgetIds,
-                createWidgetView,
-                onAddWidget,
-                onRemoveWidget,
-                Modifier.weight(1f).fillMaxHeight(),
-            )
-            Column(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.End,
-            ) {
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        timeFormat.format(Date(now)),
-                        fontSize = 64.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                    )
-                    Text(
-                        DateFormat.format("EEEE, d MMMM", now).toString(),
-                        color = Color(0xFF94A3B8),
-                        fontSize = 18.sp,
+        // The eyes stay behind every page and fade back where there is content.
+        Box(Modifier.fillMaxSize()) {
+            if (pager.currentPage != PAGES.indexOf("web")) {
+                AiEye(state.ai, state.level, state.gaze, happy, state.theme, Modifier.fillMaxSize())
+            }
+            if (pager.currentPage != 0) {
+                Box(Modifier.fillMaxSize().background(Color(0xAA000000)))
+            }
+        }
+        Column(Modifier.fillMaxSize().offset(shift.dp, shift.dp)) {
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.weight(1f),
+                // A web page needs horizontal swipes itself; use the dots there.
+                userScrollEnabled = pager.currentPage != PAGES.indexOf("web"),
+            ) { page ->
+                when (PAGES[page]) {
+                    "home" -> Home(state, now, actions) { pokes++ }
+                    "widgets" -> Widgets(state.widgetIds, actions)
+                    "web" -> WebPanel(state.webUrl)
+                    else -> Messages(state, actions)
+                }
+            }
+            BottomBar(state, pager, actions)
+        }
+    }
+}
+
+@Composable
+private fun Home(state: ScreenState, now: Long, actions: ScreenActions, onPoke: () -> Unit) {
+    val context = LocalContext.current
+    val timeFormat = remember { DateFormat.getTimeFormat(context) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) { detectTapGestures { onPoke() } }
+            .pointerInput(Unit) {
+                var dragged = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { dragged = 0f },
+                    onDragEnd = { if (kotlin.math.abs(dragged) > 100f) actions.nextTheme() },
+                ) { _, amount -> dragged += amount }
+            }
+            .padding(24.dp),
+    ) {
+        Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End) {
+            AnimatedContent(
+                targetState = timeFormat.format(Date(now)),
+                transitionSpec = {
+                    slideInVertically { it } togetherWith slideOutVertically { -it }
+                },
+                label = "clock",
+            ) { time ->
+                Text(time, fontSize = 56.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+            Text(DateFormat.format("EEEE, d MMMM", now).toString(), color = Color(0xFF94A3B8))
+        }
+    }
+}
+
+@Composable
+private fun Widgets(ids: List<Int>, actions: ScreenActions) {
+    val pager = rememberPagerState { ids.size }
+    Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (ids.isEmpty()) {
+                Text("No widgets yet", color = Color(0xFF94A3B8))
+            } else {
+                // Swipe up or down between widgets.
+                VerticalPager(pager, Modifier.fillMaxSize(), key = { ids[it] }) { page ->
+                    AndroidView(
+                        factory = { context ->
+                            FrameLayout(context).apply {
+                                actions.widgetView(ids[page])?.let { view ->
+                                    (view.parent as? ViewGroup)?.removeView(view)
+                                    addView(view)
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
-                if (message != null) Text(message, color = Color(0xFFFCA5A5))
-                Button(onClick = onToggleLive) {
-                    Text(
-                        if (state == AiEyeState.IDLE) "Talk to Gemini"
-                        else "Stop (${state.name.lowercase()})",
-                    )
-                }
+            }
+        }
+        Row {
+            TextButton(onClick = actions::addWidget) { Text("Add widget") }
+            if (ids.isNotEmpty()) {
+                TextButton(onClick = {
+                    ids.getOrNull(pager.currentPage)?.let(actions::removeWidget)
+                }) { Text("Remove") }
             }
         }
     }
 }
 
-/** Swipeable pages, one widget per page. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WidgetPanel(
-    ids: List<Int>,
-    createView: (Int) -> AppWidgetHostView?,
-    onAdd: () -> Unit,
-    onRemove: (Int) -> Unit,
-    modifier: Modifier,
-) {
-    val pager = rememberPagerState { ids.size }
-    Surface(modifier, color = Color(0x66121212), shape = RoundedCornerShape(24.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                if (ids.isEmpty()) {
-                    Text("No widgets yet", color = Color(0xFF94A3B8))
-                } else {
-                    HorizontalPager(pager, Modifier.fillMaxSize(), key = { ids[it] }) { page ->
-                        AndroidView(
-                            factory = { context ->
-                                android.widget.FrameLayout(context).apply {
-                                    createView(ids[page])?.let { view ->
-                                        (view.parent as? ViewGroup)?.removeView(view)
-                                        addView(view)
+private fun Messages(state: ScreenState, actions: ScreenActions) {
+    var command by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.messages.isEmpty()) {
+                item { Text("New WhatsApp messages appear here", color = Color(0xFF94A3B8)) }
+            }
+            items(state.messages, key = { it.id }) { message ->
+                Surface(color = Color(0xCC111827), shape = RoundedCornerShape(16.dp)) {
+                    Column(Modifier.fillMaxWidth().animateContentSize().padding(12.dp)) {
+                        Text(message.sender, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(message.text, color = Color(0xFFCBD5E1))
+                        val draft = state.drafts[message.id]
+                        if (draft != null) {
+                            OutlinedTextField(
+                                value = draft,
+                                onValueChange = { actions.editDraft(message.id, it) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (message.canReply) {
+                            Row {
+                                TextButton(onClick = { actions.draft(message) }) { Text("AI reply") }
+                                if (draft == null) {
+                                    TextButton(onClick = { actions.editDraft(message.id, "") }) {
+                                        Text("Write")
                                     }
+                                } else {
+                                    Button(onClick = { actions.send(message) }) { Text("Send") }
                                 }
-                            },
-                            modifier = Modifier.fillMaxSize().padding(12.dp),
-                        )
+                            }
+                        }
                     }
                 }
             }
-            Row {
-                TextButton(onClick = onAdd) { Text("Add widget") }
-                if (ids.isNotEmpty()) {
-                    TextButton(onClick = {
-                        ids.getOrNull(pager.currentPage)?.let(onRemove)
-                    }) { Text("Remove") }
-                }
-            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = command,
+                onValueChange = { command = it },
+                label = { Text("Ask or command the AI") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = {
+                actions.command(command)
+                command = ""
+            }) { Text("Go") }
+        }
+    }
+}
+
+@Composable
+private fun BottomBar(state: ScreenState, pager: PagerState, actions: ScreenActions) {
+    val scope = rememberCoroutineScope()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = actions::cycleAudio) { Text("Audio: ${state.audioLabel}") }
+        Text(
+            state.notice.orEmpty(),
+            color = Color(0xFFFCD34D),
+            maxLines = 2,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+        )
+        PAGES.indices.forEach { index ->
+            val width by animateDpAsState(
+                if (index == pager.currentPage) 28.dp else 10.dp,
+                label = "dot",
+            )
+            Box(
+                Modifier
+                    .clickable { scope.launch { pager.animateScrollToPage(index) } }
+                    .padding(horizontal = 6.dp, vertical = 14.dp)
+                    .width(width)
+                    .height(10.dp)
+                    .background(Color(0xFF60A5FA), CircleShape),
+            )
+        }
+        Box(Modifier.size(12.dp))
+        Button(onClick = actions::toggleLive) {
+            Text(if (state.ai == AiEyeState.IDLE) "Talk" else "Stop (${state.ai.name.lowercase()})")
         }
     }
 }

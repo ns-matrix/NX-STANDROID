@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -70,21 +71,12 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun SetupScreen(refreshKey: Int) {
-        var autoLaunch by remember(refreshKey) { mutableStateOf(settings.autoLaunch) }
-        var landscapeOnly by remember { mutableStateOf(settings.landscapeOnly) }
-        var readAloud by remember { mutableStateOf(settings.readAloud) }
-        var senderOnly by remember { mutableStateOf(settings.senderOnly) }
-        var apiKey by remember { mutableStateOf(settings.apiKey) }
-        var model by remember { mutableStateOf(settings.model) }
-
         val overlay = remember(refreshKey) { SystemSettings.canDrawOverlays(this) }
         val listener = remember(refreshKey) {
             packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
         }
         val mic = remember(refreshKey) { granted(Manifest.permission.RECORD_AUDIO) }
-        val notifications = remember(refreshKey) {
-            Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        val camera = remember(refreshKey) { granted(Manifest.permission.CAMERA) }
 
         Column(
             modifier = Modifier
@@ -100,20 +92,16 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Open StandBy now") }
 
-            Text("Charging", style = MaterialTheme.typography.titleMedium)
-            Toggle("Open when charger is connected", autoLaunch) {
-                autoLaunch = it
+            Heading("Screen")
+            Toggle("Open when charger is connected", settings.autoLaunch) {
                 settings.autoLaunch = it
-                if (it && !notifications && Build.VERSION.SDK_INT >= 33) {
-                    requestPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
+                if (it) askNotifications()
                 ChargeWatchService.sync(this@MainActivity)
             }
-            Toggle("Only when the phone is sideways", landscapeOnly) {
-                landscapeOnly = it
+            Toggle("Only when the phone is sideways", settings.landscapeOnly) {
                 settings.landscapeOnly = it
             }
-            Permission("Display over other apps (required for auto-open)", overlay) {
+            Permission("Display over other apps (for auto-open)", overlay) {
                 open(
                     Intent(
                         SystemSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -121,44 +109,41 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
             }
+            Toggle("Stay in app (screen pinning)", settings.lockInApp) { settings.lockInApp = it }
+            Toggle("Eyes follow you (front camera, on device)", settings.eyeFollows) {
+                settings.eyeFollows = it
+                if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
+            }
+            Permission("Camera", camera) { requestPermission.launch(Manifest.permission.CAMERA) }
+            Field("Web page (https)", settings.webUrl) { settings.webUrl = it }
 
             if (BuildConfig.READ_ALOUD) {
-                Text("WhatsApp read-aloud", style = MaterialTheme.typography.titleMedium)
-                Toggle("Read messages on Bluetooth audio", readAloud) {
-                    readAloud = it
-                    settings.readAloud = it
-                }
-                Toggle("Say only the sender's name", senderOnly) {
-                    senderOnly = it
-                    settings.senderOnly = it
-                }
+                Heading("WhatsApp")
                 Permission("Notification access", listener) {
                     open(Intent(SystemSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
+                Toggle("Read new messages aloud", settings.readAloud) { settings.readAloud = it }
+                Toggle("Say only the sender's name", settings.senderOnly) {
+                    settings.senderOnly = it
+                }
+                Toggle("Show messages in Android Auto", settings.androidAuto) {
+                    settings.androidAuto = it
+                    if (it) askNotifications()
+                }
+                Text(
+                    "Voice output (Auto, Bluetooth or Phone) is chosen on the StandBy screen.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
 
-            Text("Gemini Live", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = {
-                    apiKey = it
-                    settings.apiKey = it
-                },
-                label = { Text("Gemini API key") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = model,
-                onValueChange = {
-                    model = it
-                    settings.model = it
-                },
-                label = { Text("Model") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Heading("AI replies and typed commands (OpenAI-compatible)")
+            Field("Base URL", settings.aiBaseUrl) { settings.aiBaseUrl = it }
+            Field("API key", settings.aiKey, secret = true) { settings.aiKey = it }
+            Field("Model name", settings.aiModel) { settings.aiModel = it }
+
+            Heading("Voice (Gemini Live)")
+            Field("Gemini API key", settings.apiKey, secret = true) { settings.apiKey = it }
+            Field("Gemini model", settings.model) { settings.model = it }
             Permission("Microphone", mic) {
                 requestPermission.launch(Manifest.permission.RECORD_AUDIO)
             }
@@ -166,11 +151,43 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.titleMedium)
+
+    @Composable
+    private fun Toggle(label: String, initial: Boolean, onChange: (Boolean) -> Unit) {
+        var checked by remember { mutableStateOf(initial) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f))
-            Switch(checked = checked, onCheckedChange = onChange)
+            Switch(
+                checked = checked,
+                onCheckedChange = {
+                    checked = it
+                    onChange(it)
+                },
+            )
         }
+    }
+
+    @Composable
+    private fun Field(
+        label: String,
+        initial: String,
+        secret: Boolean = false,
+        onChange: (String) -> Unit,
+    ) {
+        var value by remember { mutableStateOf(initial) }
+        OutlinedTextField(
+            value = value,
+            onValueChange = {
+                value = it
+                onChange(it)
+            },
+            label = { Text(label) },
+            visualTransformation =
+                if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 
     @Composable
@@ -180,6 +197,12 @@ class MainActivity : ComponentActivity() {
             OutlinedButton(onClick = onRequest, enabled = !isGranted) {
                 Text(if (isGranted) "Granted" else "Grant")
             }
+        }
+    }
+
+    private fun askNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
+            requestPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 

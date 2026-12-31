@@ -1,14 +1,22 @@
 package com.nxmatrix.standby.live
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import com.nxmatrix.standby.ai.ToolExecutor
+import com.nxmatrix.standby.ai.Tools
+import com.nxmatrix.standby.audio.AudioDevices
+import com.nxmatrix.standby.logic.AudioRoute
 import com.nxmatrix.standby.logic.Rules
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -27,19 +35,26 @@ enum class AiEyeState { IDLE, LISTENING, THINKING, SPEAKING }
 /**
  * One voice conversation with the Gemini Live API. Create a new instance per session.
  * Half-duplex: the microphone is not sent while Gemini is speaking, to avoid echo.
- * Callbacks arrive on the main thread.
+ * Callbacks and tool calls arrive on the main thread.
  */
 class GeminiLiveClient(
+    context: Context,
     private val apiKey: String,
     private val model: String,
+    private val route: AudioRoute,
+    private val tools: ToolExecutor,
     private val onState: (AiEyeState) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onEnded: (error: String?) -> Unit,
 ) {
+    private val audioManager = context.getSystemService(AudioManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
     private val playback = LinkedBlockingQueue<ByteArray>()
     private var socket: WebSocket? = null
+
+    /** True when the Bluetooth headset microphone and call audio are in use. */
+    private var headsetCall = false
 
     @Volatile private var running = false
     @Volatile private var speaking = false
@@ -48,6 +63,7 @@ class GeminiLiveClient(
         running = true
         sessionActive = true
         emit(AiEyeState.THINKING)
+        useHeadsetMic()
         val request = Request.Builder()
             .url(ENDPOINT)
             .header("x-goog-api-key", apiKey)
@@ -57,6 +73,24 @@ class GeminiLiveClient(
 
     /** Must be called on the main thread. */
     fun stop() = finish(null)
+
+    private fun useHeadsetMic() {
+        if (route == AudioRoute.PHONE || Build.VERSION.SDK_INT < 31) return
+        val headset = audioManager.availableCommunicationDevices.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+        } ?: return
+        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        headsetCall = audioManager.setCommunicationDevice(headset)
+        if (!headsetCall) audioManager.mode = AudioManager.MODE_NORMAL
+    }
+
+    private fun releaseHeadsetMic() {
+        if (!headsetCall || Build.VERSION.SDK_INT < 31) return
+        audioManager.clearCommunicationDevice()
+        audioManager.mode = AudioManager.MODE_NORMAL
+        headsetCall = false
+    }
 
     private fun finish(error: String?) {
         // Called from several threads; only the first caller wins.
@@ -69,6 +103,7 @@ class GeminiLiveClient(
         playback.clear()
         http.dispatcher.executorService.shutdown()
         main.post {
+            releaseHeadsetMic()
             onLevel(0f)
             onState(AiEyeState.IDLE)
             onEnded(error)
@@ -83,6 +118,7 @@ class GeminiLiveClient(
                     "generationConfig",
                     JSONObject().put("responseModalities", JSONArray().put("AUDIO")),
                 )
+                .put("tools", Tools.forGemini())
             webSocket.send(JSONObject().put("setup", setup).toString())
         }
 
@@ -110,6 +146,7 @@ class GeminiLiveClient(
                 thread(name = "live-speaker") { play() }
                 return
             }
+            message.optJSONObject("toolCall")?.optJSONArray("functionCalls")?.let { runTools(it) }
             val content = message.optJSONObject("serverContent") ?: return
             if (content.optBoolean("interrupted")) {
                 playback.clear()
@@ -129,6 +166,28 @@ class GeminiLiveClient(
         }
     }
 
+    private fun runTools(calls: JSONArray) {
+        main.post {
+            if (!running) return@post
+            val responses = JSONArray()
+            for (i in 0 until calls.length()) {
+                val call = calls.getJSONObject(i)
+                val name = call.getString("name")
+                val result = runCatching {
+                    tools.run(name, call.optJSONObject("args") ?: JSONObject())
+                }.getOrElse { "Failed: ${it.message}" }
+                responses.put(
+                    JSONObject()
+                        .put("id", call.optString("id"))
+                        .put("name", name)
+                        .put("response", JSONObject().put("result", result)),
+                )
+            }
+            val reply = JSONObject().put("functionResponses", responses)
+            socket?.send(JSONObject().put("toolResponse", reply).toString())
+        }
+    }
+
     @SuppressLint("MissingPermission") // The caller checks RECORD_AUDIO before start().
     private fun capture() {
         var recorder: AudioRecord? = null
@@ -136,9 +195,12 @@ class GeminiLiveClient(
             val format = AudioFormat.ENCODING_PCM_16BIT
             val channel = AudioFormat.CHANNEL_IN_MONO
             val size = maxOf(AudioRecord.getMinBufferSize(INPUT_RATE, channel, format), 6400)
-            recorder = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION, INPUT_RATE, channel, format, size,
-            )
+            val source = if (headsetCall) {
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            } else {
+                MediaRecorder.AudioSource.VOICE_RECOGNITION
+            }
+            recorder = AudioRecord(source, INPUT_RATE, channel, format, size)
             recorder.startRecording()
             val buffer = ByteArray(3200) // 100 ms
             while (running) {
@@ -166,10 +228,15 @@ class GeminiLiveClient(
             val encoding = AudioFormat.ENCODING_PCM_16BIT
             val channel = AudioFormat.CHANNEL_OUT_MONO
             val size = maxOf(AudioTrack.getMinBufferSize(OUTPUT_RATE, channel, encoding), 9600)
+            val usage = if (headsetCall) {
+                AudioAttributes.USAGE_VOICE_COMMUNICATION
+            } else {
+                AudioAttributes.USAGE_MEDIA
+            }
             track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setUsage(usage)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build(),
                 )
@@ -182,6 +249,9 @@ class GeminiLiveClient(
                 )
                 .setBufferSizeInBytes(size)
                 .build()
+            if (!headsetCall) {
+                track.preferredDevice = AudioDevices.preferred(audioManager, route)
+            }
             track.play()
             var wasSpeaking = false
             var idleMs = 0L
