@@ -50,6 +50,17 @@ class MainActivity : ComponentActivity() {
     /** Bumped on resume so permission labels are re-read after returning from system screens. */
     private var refresh by mutableIntStateOf(0)
 
+    private val exportLog = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) {
+            val success = runCatching {
+                checkNotNull(contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use {
+                    it.write(Journal.read(this, true))
+                }
+            }.isSuccess
+            Toast.makeText(this, if (success) "Journal exported" else "Export failed", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val chooseMusic = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) runCatching {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -153,6 +164,9 @@ class MainActivity : ComponentActivity() {
                     log = ""
                 }) { Text("Clear journal") }
             }
+            if (!log.isNullOrEmpty()) OutlinedButton(onClick = { exportLog.launch("NX-observations.txt") }) {
+                Text("Export text file")
+            }
             log?.let { androidx.compose.foundation.text.selection.SelectionContainer { Text(it.ifBlank { "No events" }) } }
             Heading("Calls and music")
             Permission("Look up saved contacts", granted(Manifest.permission.READ_CONTACTS)) {
@@ -179,7 +193,7 @@ class MainActivity : ComponentActivity() {
                 settings.gestures = it
                 if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
             }
-            Toggle("Use Gemini Live for head tilt", settings.gestureLive) { settings.gestureLive = it }
+            Toggle("Use Gemini Live for waves and head tilts", settings.gestureLive) { settings.gestureLive = it }
             Text("On unlocked Home, face forward, tilt your head sideways for one second, then straighten. Repeat to stop playback or Live. Otherwise Speak uses Android speech recognition and reads AI answers aloud.", style = MaterialTheme.typography.bodySmall)
             Field("Web page (https)", settings.webUrl) { settings.webUrl = it }
 

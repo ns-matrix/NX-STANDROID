@@ -19,7 +19,7 @@ object Journal {
             }
         }
     }
-    fun read(context: Context) = runCatching { file(context).readText().takeLast(8000) }.getOrDefault("")
+    fun read(context: Context, full: Boolean = false) = runCatching { file(context).readText().takeLast(if (full) Int.MAX_VALUE else 8000) }.getOrDefault("")
     fun clear(context: Context) {
         val log = file(context)
         io.execute { log.delete() }

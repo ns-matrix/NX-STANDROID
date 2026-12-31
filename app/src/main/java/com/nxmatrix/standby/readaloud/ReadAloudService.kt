@@ -26,6 +26,7 @@ class ReadAloudService : NotificationListenerService() {
         private var instance: ReadAloudService? = null
         private var active = false
         fun session(context: android.content.Context, enabled: Boolean) {
+            if (enabled && active && instance != null) return
             active = enabled
             if (enabled) {
                 if (instance != null) instance?.restore()
@@ -34,7 +35,7 @@ class ReadAloudService : NotificationListenerService() {
                 }
             } else {
                 instance?.release()
-                instance?.requestUnbind()
+                runCatching { instance?.requestUnbind() }
                 instance = null
                 MessageHub.messages.clear()
             }

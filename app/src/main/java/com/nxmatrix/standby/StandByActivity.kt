@@ -99,9 +99,15 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private var smiling = false
     private var arrived = false
     private var leaving = false
+    private var afterRecognition: (() -> Unit)? = null
+    private var lastCue = "No visible cue yet"
+    private fun cue(value: String) {
+        lastCue = value
+        Journal.record(this, value)
+    }
     private val monitor = android.os.Handler(android.os.Looper.getMainLooper())
     private val mute = Runnable {
-        if (present) Journal.record(this, "Face left view")
+        if (present) cue("Face left view")
         present = false
         silence()
         notice = "No face visible · microphone off"
@@ -146,10 +152,14 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         watchdog()
         if (!present) {
             present = true
-            Journal.record(this, "Face entered view")
-            ReadAloudService.session(this, true)
+            cue("Face entered view")
+            if (speechTarget == null) ReadAloudService.session(this, true)
             if (notice == "No face visible · microphone off") notice = null
             syncWake()
+        }
+        if (afterRecognition != null) {
+            resumeRecognition()
+            return
         }
         if (!arrived && !isLocked()) {
             arrived = true
@@ -159,7 +169,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         }
         if (!smiling && face.smile > 0.82f) {
             smiling = true
-            Journal.record(this, "Smile detected")
+            cue("Smile detected")
         }
         if (face.smile < 0.4f) smiling = false
     }
@@ -167,7 +177,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private fun waveHello() {
         if (leaving || !present || busy || asking || speaking || live != null || speechTarget != null ||
             !hasWindowFocus() || isLocked() || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
-        Journal.record(this, "Hand wave")
+        cue("Hand wave")
         notice = "Hello! Listening…"
         when {
             settings.gestureLive -> toggleLive()
@@ -316,7 +326,6 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     /** Widget being bound or configured; survives activity recreation. */
     private var pendingId = AppWidgetManager.INVALID_APPWIDGET_ID
-    private var openedByCharger = false
 
     private val bindWidget =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -353,7 +362,6 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         Board.init(this)
         speaker = com.nxmatrix.standby.audio.Speaker(this) { speaking = it }
         settings = Settings(this)
-        openedByCharger = intent.getBooleanExtra(EXTRA_FROM_CHARGER, false)
         pendingId = savedInstanceState?.getInt(KEY_PENDING, pendingId) ?: pendingId
         widgetManager = AppWidgetManager.getInstance(this)
         widgetHost = AppWidgetHost(this, HOST_ID)
@@ -410,7 +418,6 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openedByCharger = intent.getBooleanExtra(EXTRA_FROM_CHARGER, false)
     }
 
     override fun onStart() {
@@ -434,7 +441,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     private fun pose(now: Long, id: Int?, roll: Float) {
         val stopping = live != null || speaking
-        val allowed = settings.gestures && !busy && !showPicker && speechTarget == null &&
+        val allowed = (!presenceRequired || present) && settings.gestures && !busy && !showPicker && speechTarget == null &&
             (onHome || stopping) && !isLocked() && hasWindowFocus() &&
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
         val fire = tilt.update(now, if (allowed) id else null, roll)
@@ -452,7 +459,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         super.onResume()
         if (leaving) return
         if (!ChargeWatchService.plugged(this)) { closeSession(); return }
-        if (!presenceRequired) ReadAloudService.session(this, true)
+        if (!presenceRequired) {
+            ReadAloudService.session(this, true)
+            window.decorView.post { resumeRecognition() }
+        }
         watchdog()
         window.decorView.post { syncWake() }
         locked = isLocked()
@@ -465,7 +475,12 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     override fun onPause() {
         monitor.removeCallbacksAndMessages(null)
         present = false
-        silence()
+        if (speechTarget == null) silence() else {
+            cancelVoice()
+            live?.stop()
+            speaker.stop()
+            music.stop()
+        }
         super.onPause()
     }
 
@@ -496,7 +511,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) cancelVoice()
         if (hasFocus) {
-            window.decorView.post { syncWake() }
+            window.decorView.post { resumeRecognition(); syncWake() }
             locked = isLocked()
             WindowInsetsControllerCompat(window, window.decorView).apply {
                 systemBarsBehavior =
@@ -664,20 +679,32 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         confirmation = null
         val words = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             ?.firstOrNull()?.trim().orEmpty()
-        when {
-            result.resultCode != RESULT_OK || words.isBlank() -> notice = "Cancelled. Nothing sent."
-            isLocked() -> notice = "Unlock and retry"
-            id == 0 -> processCommand(words, true)
-            else -> {
-                val message = MessageHub.find(id)
-                when {
-                    message == null -> notice = "Notification changed. Select the chat again."
-                    expected == null -> notice = prepare(message, words)
-                    Commands.confirm(words) && drafts[id] == expected -> send(message)
-                    else -> notice = "Nothing sent. Review your draft."
+        afterRecognition = {
+            when {
+                result.resultCode != RESULT_OK || words.isBlank() -> notice = "Cancelled. Nothing sent."
+                isLocked() -> notice = "Unlock and retry"
+                id == 0 -> processCommand(words, true)
+                else -> {
+                    val message = MessageHub.find(id)
+                    when {
+                        message == null -> notice = "Notification changed. Select the chat again."
+                        expected == null -> notice = prepare(message, words)
+                        Commands.confirm(words) && drafts[id] == expected -> send(message)
+                        else -> notice = "Nothing sent. Review your draft."
+                    }
                 }
             }
         }
+        window.decorView.post { resumeRecognition() }
+    }
+
+    private fun resumeRecognition() {
+        if (leaving || (presenceRequired && !present) || !hasWindowFocus() ||
+            !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        val action = afterRecognition ?: return
+        afterRecognition = null
+        action()
+        syncWake()
     }
 
     private fun isLocked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
@@ -707,6 +734,9 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt))
         } catch (_: ActivityNotFoundException) {
+            speechTarget = null
+            confirmation = null
+            syncWake()
             notice = "Install a speech recognition app or type your command"
         }
     }
@@ -751,7 +781,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     override fun command(text: String) = processCommand(text, false)
 
     private fun processCommand(text: String, readAnswer: Boolean) {
-        if (leaving || text.isBlank() || isLocked() || busy) return
+        if (leaving || (presenceRequired && !present) || text.isBlank() || isLocked() || busy) return
         val input = text.trim()
         Commands.call(input)?.let { (name, mode) ->
             notice = requestCall(name, mode)
@@ -769,6 +799,11 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                 notice = music.control(it.groupValues[1].lowercase(), it.groupValues[2])
                 return
             }
+        if (input.trimEnd('?', '.').equals("what did you notice", true)) {
+            notice = lastCue
+            speaker.say(lastCue, route)
+            return
+        }
         if (input.startsWith("check in ", true)) {
             if (settings.journal) {
                 Journal.record(this, "Self report: " + input.drop(9))
@@ -864,7 +899,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     /** Replies are only ever sent from this button (or a voice reply in the car). */
     override fun send(message: Message) {
-        if (isLocked()) return
+        if (leaving || (presenceRequired && !present) || isLocked()) return
         if (asking) cancelVoice()
         val text = drafts[message.id].orEmpty()
         if (MessageHub.reply(this, message, text)) {
@@ -1026,7 +1061,6 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     companion object {
-        const val EXTRA_FROM_CHARGER = "fromCharger"
         private const val HOST_ID = 1024
         private const val REQUEST_CONFIGURE = 2001
         private const val KEY_PENDING = "pendingWidgetId"
