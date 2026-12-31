@@ -1,6 +1,9 @@
 package com.nxmatrix.standby.camera
 
 import android.os.SystemClock
+import androidx.camera.core.Preview
+import androidx.camera.view.PreviewView
+import com.nxmatrix.standby.logic.Movement
 import com.google.mlkit.vision.pose.*
 import com.google.mlkit.vision.pose.defaults.PoseDetectorOptions
 import com.nxmatrix.standby.logic.Wave
@@ -25,12 +28,18 @@ import java.util.concurrent.Executors
  */
 class FaceTracker(
     private val activity: ComponentActivity,
+    private val onCaption: (String) -> Unit,
     private val onWave: (() -> Unit)?,
     private val onPose: (Long, Int?, Float) -> Unit,
     private val onGaze: (Gaze?) -> Unit,
 ) {
+    private val movement = Movement()
+    private val preview = Preview.Builder().build()
+    fun attach(view: PreviewView?) {
+        if (!closed) preview.setSurfaceProvider(view?.surfaceProvider)
+    }
     private val wave = Wave()
-    private val wrists = if (onWave == null) null else PoseDetection.getClient(
+    private val wrists = PoseDetection.getClient(
         PoseDetectorOptions.Builder().setDetectorMode(PoseDetectorOptions.STREAM_MODE).build())
     private val executor = Executors.newSingleThreadExecutor()
     private val detector = FaceDetection.getClient(
@@ -57,10 +66,11 @@ class FaceTracker(
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                 useCase.setAnalyzer(executor, ::analyze)
-                cameras.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, useCase)
+                cameras.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, useCase, preview)
                 provider = cameras
                 analysis = useCase
             } catch (e: Exception) {
+                onCaption("Front camera unavailable")
                 onGaze(null) // No front camera, or the camera is busy.
             }
         }, ContextCompat.getMainExecutor(activity))
@@ -106,20 +116,35 @@ class FaceTracker(
             .addOnCompleteListener { task ->
                 val box = if (task.isSuccessful) task.result.singleOrNull()?.boundingBox else null
                 val client = wrists
-                if (closed || client == null || box == null || box.width() == 0) {
+                if (closed || box == null || box.width() == 0) {
+                    if (!closed) onCaption(if (task.isSuccessful && task.result.size > 1)
+                        "One person at a time" else "Move into view")
+                    movement.walking(now, null)
                     wave.sample(now, -1, 0f)
                     proxy.close()
                 } else {
                     client.process(frame).addOnSuccessListener { pose ->
                         if (!closed) {
+                            fun ankle(type: Int) = pose.getPoseLandmark(type)
+                                ?.takeIf { it.inFrameLikelihood > 0.78f }?.position?.y
+                            val left = ankle(PoseLandmark.LEFT_ANKLE)
+                            val right = ankle(PoseLandmark.RIGHT_ANKLE)
+                            val walking = movement.walking(now, if (left != null && right != null)
+                                (left - right) / box.height().coerceAtLeast(1) else null)
                             val wrist = listOf(PoseLandmark.LEFT_WRIST, PoseLandmark.RIGHT_WRIST)
                                 .mapNotNull { pose.getPoseLandmark(it) }
-                                .filter { it.inFrameLikelihood >= 0.75f && it.position.y < box.bottom }
+                                .filter { it.inFrameLikelihood >= 0.60f &&
+                                    it.position.y < box.bottom + box.height() * 0.50f }
                                 .minByOrNull { it.position.y }
-                            if (wave.sample(now, wrist?.landmarkType ?: -1,
-                                    ((wrist?.position?.x ?: 0f) - box.exactCenterX()) / box.width())) {
-                                onWave?.invoke()
-                            }
+                            val waved = wave.sample(now, wrist?.landmarkType ?: -1,
+                                ((wrist?.position?.x ?: 0f) - box.exactCenterX()) / box.width())
+                            onCaption(when {
+                                waved -> "Waving"
+                                wrist != null -> "Hand raised"
+                                walking -> "Possible walking"
+                                else -> "In view"
+                            })
+                            if (waved) onWave?.invoke()
                         }
                     }.addOnCompleteListener { proxy.close() }
                 }
@@ -130,9 +155,10 @@ class FaceTracker(
         closed = true
         analysis?.let {
             it.clearAnalyzer()
-            provider?.unbind(it)
+            provider?.unbind(it, preview)
         }
-        wrists?.close()
+        preview.setSurfaceProvider(null)
+        wrists.close()
         detector.close()
         executor.shutdown()
     }

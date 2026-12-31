@@ -143,7 +143,7 @@ class MainActivity : ComponentActivity() {
             }
             Permission("Camera", camera) { requestPermission.launch(Manifest.permission.CAMERA) }
             Heading("Presence and privacy")
-            Toggle("Wave to talk", settings.wave) {
+            Toggle("Wave to start Gemini Live", settings.wave) {
                 settings.wave = it
                 if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
             }
@@ -155,7 +155,7 @@ class MainActivity : ComponentActivity() {
             Toggle("Let AI answer questions about the latest visible cue", settings.shareCue) { settings.shareCue = it }
             Text("Shares one event label with your AI provider on request. Your private journal stays on the phone.", style = MaterialTheme.typography.bodySmall)
             Toggle("Save visible cues and spoken check-ins locally", settings.journal) { settings.journal = it }
-            Text("Show your face and wave above shoulder height. Say “check in I’m working” after your wake phrase. No images or recordings are saved.", style = MaterialTheme.typography.bodySmall)
+            Text("Wave beside your face to start Gemini Live. Microphone audio goes to Google while live. Say “check in I’m working” after your wake phrase. No images or recordings are saved.", style = MaterialTheme.typography.bodySmall)
             var log by remember { mutableStateOf<String?>(null) }
             Row {
                 OutlinedButton(onClick = { log = if (log == null) Journal.read(this@MainActivity) else null }) {
@@ -195,7 +195,7 @@ class MainActivity : ComponentActivity() {
                 settings.gestures = it
                 if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
             }
-            Toggle("Use Gemini Live for waves and head tilts", settings.gestureLive) { settings.gestureLive = it }
+            Toggle("Use Gemini Live for head tilt", settings.gestureLive) { settings.gestureLive = it }
             Text("On unlocked Home, face forward, tilt your head sideways for one second, then straighten. Repeat to stop playback or Live. Otherwise Speak uses Android speech recognition and reads AI answers aloud.", style = MaterialTheme.typography.bodySmall)
             Field("Web page (https)", settings.webUrl) { settings.webUrl = it }
 

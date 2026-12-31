@@ -1,6 +1,9 @@
 package com.nxmatrix.standby
 
 import android.Manifest
+import androidx.camera.view.PreviewView
+import com.nxmatrix.standby.logic.WebAction
+import com.nxmatrix.standby.ui.WebControl
 import com.nxmatrix.standby.charging.ChargeWatchService
 import com.nxmatrix.standby.readaloud.ReadAloudService
 import android.provider.AlarmClock
@@ -86,6 +89,50 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private var gaze by mutableStateOf<Gaze?>(null)
     private var eyePalette by mutableIntStateOf(0)
     private var route by mutableStateOf(AudioRoute.AUTO)
+    override val browser = WebControl()
+    private var cameraPanel: PreviewView? = null
+    private var caption by mutableStateOf("Looking for a face")
+    private var moodReport by mutableStateOf("")
+    private var cameraEnabled by mutableStateOf(false)
+    private var lastWave = -5000L
+    private var lastWalking = -5000L
+    private var connecting by mutableStateOf(false)
+    private var resumeLive = false
+    private val connectionTimeout = Runnable {
+        if (connecting) {
+            live?.stop()
+            connecting = false
+            notice = "Gemini timed out. Check connection, model and key."
+        }
+    }
+
+    override fun preview(view: PreviewView?) {
+        cameraPanel = view
+        tracker?.attach(view)
+    }
+
+    private fun describe(action: String) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (action == "Waving") lastWave = now
+        if (action == "Possible walking" && now - lastWalking > 5000) {
+            lastWalking = now
+            cue(action)
+        }
+        caption = when {
+            now - lastWave < 1700 -> "Waving"
+            action == "In view" && smiling -> "Smiling"
+            else -> action
+        }
+    }
+
+    private fun scroll(action: WebAction): String {
+        if (action != WebAction.STOP) {
+            if (webUrl == null) return "Set a web address first"
+            requestedPage = PAGES.indexOf("web")
+        }
+        return browser.perform(action)
+    }
+
     private var webUrl by mutableStateOf<String?>(null)
     private var requestedPage by mutableStateOf<Int?>(null)
     private val drafts = mutableStateMapOf<Int, String>()
@@ -149,7 +196,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private fun observe(face: Gaze?) {
         if (leaving || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
         if (settings.eyeFollows) gaze = face
-        if (face == null) return
+        if (face == null) { smiling = false; return }
         watchdog()
         if (!present) {
             present = true
@@ -160,6 +207,11 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         }
         if (afterRecognition != null) {
             resumeRecognition()
+            return
+        }
+        if (resumeLive && !isLocked() && hasWindowFocus()) {
+            resumeLive = false
+            startLive()
             return
         }
         if (!arrived && !isLocked()) {
@@ -176,21 +228,16 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     private fun waveHello() {
-        if (leaving || !present || busy || asking || speaking || live != null || speechTarget != null ||
+        if (leaving || !present || busy || asking || live != null || speechTarget != null ||
             !hasWindowFocus() || isLocked() || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
         cue("Hand wave")
-        notice = "Hello! Listening…"
-        when {
-            settings.gestureLive -> toggleLive()
-            canListen() -> wake.once { runVoice(it) }
-            else -> speak(null, false)
-        }
+        speaker.stop()
+        toggleLive()
     }
 
     private fun requestCall(name: String, mode: String): String {
         if (!granted(Manifest.permission.READ_CONTACTS)) return "Allow contacts in settings"
-        if (!settings.wakeEnabled || !granted(Manifest.permission.RECORD_AUDIO))
-            return "Enable wake listening and microphone for call confirmation"
+        if (!granted(Manifest.permission.RECORD_AUDIO)) return "Allow the microphone for call confirmation"
         if (asking || pendingCall != null) return "Review the current request first"
         val target = runCatching { Phone.resolve(this, name, mode) }.getOrElse {
             return it.message ?: "Cannot look up contact"
@@ -205,8 +252,13 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private var pendingCall: Target? = null
 
     private fun confirmCall(target: Target) {
-        if (!canListen()) { notice = "Call cancelled. Voice unavailable."; return }
         cancelVoice()
+        asking = true
+        if (!canListen()) {
+            asking = false
+            notice = "Call cancelled. Voice unavailable."
+            return
+        }
         val token = epoch
         asking = true
         speaker.stop()
@@ -252,7 +304,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     private fun canListen() = !leaving && (!presenceRequired || present) && com.nxmatrix.standby.audio.Speaker.activePlayers.intValue == 0 &&
-        settings.wakeEnabled && granted(Manifest.permission.RECORD_AUDIO) &&
+        (settings.wakeEnabled || asking) && granted(Manifest.permission.RECORD_AUDIO) &&
         hasWindowFocus() && !isLocked() && !busy && !speaking && live == null &&
         !showPicker && speechTarget == null &&
         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
@@ -406,7 +458,8 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                         widgetIds, aiState, level, gaze, eyePalette, notice, route.label,
                         webUrl, MessageHub.messages.toList(), drafts.toMap(), locked, busy, reviewId,
                         speaking, tiltProgress, settings.gestures && granted(Manifest.permission.CAMERA),
-                        live != null, wakeStatus,
+                        live != null, wakeStatus, cameraEnabled, connecting, caption, moodReport,
+                        settings.wave,
                     ),
                     pager,
                     this,
@@ -434,9 +487,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         route = settings.audioRoute
         webUrl = Helpers.webUrl(settings.webUrl)
         presenceRequired = settings.departure && granted(Manifest.permission.CAMERA)
-        if ((settings.eyeFollows || settings.gestures || settings.wave || settings.departure || settings.journal || settings.greet) &&
-            granted(Manifest.permission.CAMERA)) {
-            tracker = FaceTracker(this, if (settings.wave) ::waveHello else null, ::pose, ::observe).also { it.start() }
+        cameraEnabled = (settings.eyeFollows || settings.gestures || settings.wave || settings.departure || settings.journal || settings.greet) &&
+            granted(Manifest.permission.CAMERA)
+        if (cameraEnabled) {
+            tracker = FaceTracker(this, ::describe, if (settings.wave) ::waveHello else null, ::pose, ::observe).also { it.attach(cameraPanel); it.start() }
         }
     }
 
@@ -475,6 +529,8 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     override fun onPause() {
         monitor.removeCallbacksAndMessages(null)
+        browser.perform(WebAction.STOP)
+        resumeLive = false
         present = false
         if (speechTarget == null) silence() else {
             cancelVoice()
@@ -788,6 +844,14 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private fun processCommand(text: String, readAnswer: Boolean) {
         if (leaving || (presenceRequired && !present) || text.isBlank() || isLocked() || busy) return
         val input = text.trim()
+        WebAction.parse(input)?.let {
+            notice = scroll(it)
+            return
+        }
+        if (input.equals("go live", true)) {
+            if (live == null) toggleLive()
+            return
+        }
         Commands.call(input)?.let { (name, mode) ->
             notice = requestCall(name, mode)
             return
@@ -810,6 +874,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             return
         }
         if (input.startsWith("check in ", true)) {
+            moodReport = input.drop(9).take(60)
             if (settings.journal) {
                 Journal.record(this, "Self report: " + input.drop(9))
                 notice = "Check-in recorded locally"
@@ -922,7 +987,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             return "Unlock and return to StandBy before using tools"
         val audio = getSystemService(AudioManager::class.java)
         return when (name) {
-            "visible_cue" -> if (settings.shareCue) lastCue else "Camera cue sharing is off"
+            "scroll_web" -> WebAction.entries.firstOrNull {
+                it.name.equals(args.optString("direction"), true)
+            }?.let { scroll(it) } ?: "Unknown scroll direction"
+            "visible_cue" -> if (settings.shareCue) caption else "Camera cue sharing is off"
             "request_call" -> requestCall(args.optString("name"), args.optString("mode"))
             "folder_music" -> music.control(args.optString("action"), args.optString("title"))
             "add_note", "add_widget", "add_task", "set_reminder" -> {
@@ -1029,7 +1097,12 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     private fun startLive() {
-        if (leaving || (presenceRequired && !present)) return
+        if (leaving || live != null || isLocked() || asking) return
+        if (presenceRequired && !present) {
+            notice = "Face the camera to connect"
+            resumeLive = true
+            return
+        }
         if (settings.apiKey.isBlank()) {
             notice = "Add your Gemini API key in the NX StandBy app"
             return
@@ -1037,6 +1110,8 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         notice = null
         speaker.stop()
         cancelVoice()
+        connecting = true
+        monitor.postDelayed(connectionTimeout, 15000)
         monitor.postDelayed(micTimeout, 60000)
         live = GeminiLiveClient(
             context = this,
@@ -1044,7 +1119,13 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             model = settings.model,
             route = route,
             tools = this,
-            onState = { aiState = it },
+            onState = {
+                aiState = it
+                if (it == AiEyeState.LISTENING) {
+                    connecting = false
+                    monitor.removeCallbacks(connectionTimeout)
+                }
+            },
             onLevel = {
                 level = it
                 if (it > 0.14f && live != null) {
@@ -1054,11 +1135,14 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             },
             onEnded = { error ->
                 live = null
+                val timedOut = !connecting && notice?.startsWith("Gemini timed out") == true
+                connecting = false
+                monitor.removeCallbacks(connectionTimeout)
                 monitor.removeCallbacks(micTimeout)
                 val call = pendingCall
                 pendingCall = null
                 if (call != null && error == null) confirmCall(call)
-                if (call == null) notice = error
+                if (call == null && !timedOut) notice = error
                 val draft = voiceDraft
                 voiceDraft = null
                 if (error == null && draft != null) reviewByVoice(draft)

@@ -16,7 +16,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 /** An embedded web page. Links stay inside the app; only https is loaded. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebPanel(url: String?) {
+fun WebPanel(url: String?, control: WebControl) {
     if (url == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Set a web page in the NX StandBy app", color = Color(0xFF94A3B8))
@@ -27,11 +27,13 @@ fun WebPanel(url: String?) {
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             WebView(context).apply {
+                control.attach(this)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String?) = control.loaded(view)
                     override fun shouldOverrideUrlLoading(
                         view: WebView,
                         request: WebResourceRequest,
@@ -46,6 +48,6 @@ fun WebPanel(url: String?) {
                 view.loadUrl(url)
             }
         },
-        onRelease = { it.destroy() },
+        onRelease = { control.detach(it); it.destroy() },
     )
 }

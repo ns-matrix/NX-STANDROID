@@ -12,7 +12,7 @@ class Wave {
 
     fun sample(now: Long, side: Int, x: Float): Boolean {
         if (now < cooldown) return false
-        if (side < 0 || side != hand || now - last > 600 || now - start > 2400) {
+        if (side < 0 || side != hand || now - last > 750 || now - start > 2900) {
             hand = side
             start = now
             last = now
@@ -24,12 +24,12 @@ class Wave {
         last = now
         val delta = x - anchor
         if (direction * delta > 0) anchor = x
-        if (kotlin.math.abs(delta) < 0.42f) return false
+        if (kotlin.math.abs(delta) < 0.30f) return false
         val next = if (delta > 0) 1 else -1
         if (direction != 0 && direction != next) turns++
         direction = next
         anchor = x
-        if (turns < 2 || now - start < 360) return false
+        if (turns < 2 || now - start < 280) return false
         hand = -1
         cooldown = now + 5000
         return true

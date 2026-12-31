@@ -113,7 +113,7 @@ class GeminiLiveClient(
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             val setup = JSONObject()
-                .put("model", "models/$model")
+                .put("model", "models/${model.trim().removePrefix("models/")}")
                 .put(
                     "generationConfig",
                     JSONObject().put("responseModalities", JSONArray().put("AUDIO")),
@@ -142,8 +142,11 @@ class GeminiLiveClient(
         if (!running) return
         try {
             val message = JSONObject(raw)
+            if (message.has("error")) {
+                finish(message.getJSONObject("error").optString("message", "Gemini setup failed").take(200))
+                return
+            }
             if (message.has("setupComplete")) {
-                emit(AiEyeState.LISTENING)
                 thread(name = "live-mic") { capture() }
                 thread(name = "live-speaker") { play() }
                 return
@@ -173,6 +176,7 @@ class GeminiLiveClient(
             if (!running) return@post
             val responses = JSONArray()
             for (i in 0 until calls.length()) {
+                if (!running) return@post
                 val call = calls.getJSONObject(i)
                 val name = call.getString("name")
                 val result = runCatching {
@@ -204,6 +208,8 @@ class GeminiLiveClient(
             }
             recorder = AudioRecord(source, INPUT_RATE, channel, format, size)
             recorder.startRecording()
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone unavailable" }
+            emit(AiEyeState.LISTENING)
             val buffer = ByteArray(3200) // 100 ms
             while (running) {
                 val read = recorder.read(buffer, 0, buffer.size)

@@ -3,6 +3,10 @@ package com.nxmatrix.standby.ui
 import com.nxmatrix.standby.Board
 import androidx.compose.foundation.layout.imePadding
 import android.appwidget.AppWidgetHostView
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.draw.clip
+import com.nxmatrix.standby.logic.WebAction
 import android.text.format.DateFormat
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -88,10 +92,17 @@ data class ScreenState(
     val gestures: Boolean,
     val live: Boolean,
     val wake: String,
+    val cameraEnabled: Boolean,
+    val connecting: Boolean,
+    val caption: String,
+    val moodReport: String,
+    val wave: Boolean,
 )
 
 /** Everything the user can do. */
 interface ScreenActions {
+    val browser: WebControl
+    fun preview(view: PreviewView?)
     fun widgetView(id: Int): AppWidgetHostView?
     fun addWidget()
     fun removeWidget(id: Int)
@@ -149,7 +160,9 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
         // The eyes stay behind every page and fade back where there is content.
         Box(Modifier.fillMaxSize()) {
             if (PAGES[pager.currentPage] in listOf("home", "widgets")) {
-                AiEye(mood, state.level, state.gaze, happy || celebrate, state.theme, Modifier.fillMaxSize())
+                val inset = pager.currentPage == 0 && state.cameraEnabled && !state.locked
+                AiEye(mood, state.level, state.gaze, happy || celebrate, state.theme,
+                    Modifier.align(Alignment.Center).fillMaxWidth(if (inset) 0.43f else 1f).fillMaxHeight(0.82f))
             }
             if (pager.currentPage != 0) {
                 Box(Modifier.fillMaxSize().background(Color(0xAA000000)))
@@ -179,7 +192,19 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
                     }
                     "home" -> Home(state, now, actions) { pokes++ }
                     "widgets" -> Widgets(state.widgetIds, actions)
-                    "web" -> WebPanel(state.webUrl)
+                    "web" -> Box(Modifier.fillMaxSize()) {
+                        WebPanel(state.webUrl, actions.browser)
+                        if (state.webUrl != null) Surface(Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                            color = Color(0xEE101A2D), shape = RoundedCornerShape(22.dp)) {
+                            Row {
+                                listOf(WebAction.UP, WebAction.DOWN, WebAction.AUTO, WebAction.STOP).forEach { direction ->
+                                    TextButton(onClick = { actions.browser.perform(direction) }) {
+                                        Text(direction.name.lowercase().replaceFirstChar { it.uppercase() })
+                                    }
+                                }
+                            }
+                        }
+                    }
                     else -> Messages(state, actions)
                 }
             }
@@ -189,12 +214,15 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
             }
             val cue = when {
                 state.locked -> ""
+                state.connecting -> "Connecting to Gemini…"
                 state.tiltProgress >= 1f -> "Straighten up now"
                 state.tiltProgress > 0f -> "Hold that tilt…"
                 celebrate -> "✦  Task complete!"
                 mood == AiEyeState.LISTENING -> "Listening…"
                 mood == AiEyeState.THINKING -> "Thinking…"
                 mood == AiEyeState.SPEAKING -> "Speaking…"
+                state.wave && state.cameraEnabled && pager.currentPage == 0 ->
+                    if (state.wake == "Wake ready") "Wave for Live · Wake ready" else "Wave beside your face for Live"
                 state.wake.isNotBlank() -> state.wake
                 state.gestures && pager.currentPage == 0 -> "Tilt your head to talk"
                 else -> ""
@@ -234,11 +262,36 @@ private fun Home(state: ScreenState, now: Long, actions: ScreenActions, onPoke: 
             .padding(24.dp),
     ) {
         if (!state.locked) {
+            if (state.cameraEnabled) {
+                Surface(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.26f).fillMaxHeight(0.94f),
+                    color = Color(0xFF102130), shape = RoundedCornerShape(22.dp)) {
+                    Column {
+                        AndroidView(
+                            factory = { ctx ->
+                                PreviewView(ctx).apply {
+                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                    scaleType = PreviewView.ScaleType.FIT_CENTER
+                                    actions.preview(this)
+                                }
+                            },
+                            modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp)),
+                            onRelease = { actions.preview(null) },
+                            update = {},
+                        )
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text("ON DEVICE", color = Color(0xFF86EFDB), fontSize = 10.sp)
+                            Text(state.caption, color = Color.White, maxLines = 2, fontWeight = FontWeight.Bold)
+                            if (state.moodReport.isNotBlank()) Text("You said · ${state.moodReport}",
+                                color = Color(0xFFB8C8DE), maxLines = 2, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
             val widget = Board.entries.firstOrNull { it.kind == "widget" }
             if (widget != null) {
-                Surface(Modifier.align(Alignment.TopStart).fillMaxWidth(0.35f),
+                Surface(Modifier.align(Alignment.BottomEnd).fillMaxWidth(0.26f),
                     color = Color(0xDD132331), shape = RoundedCornerShape(18.dp)) {
-                    Text(widget.text, Modifier.padding(14.dp), color = Color(0xFF81E6D9), maxLines = 3)
+                    Text(widget.text, Modifier.padding(14.dp), color = Color(0xFF81E6D9), maxLines = 2)
                 }
             }
         }
@@ -250,7 +303,7 @@ private fun Home(state: ScreenState, now: Long, actions: ScreenActions, onPoke: 
                 },
                 label = "clock",
             ) { time ->
-                Text(time, fontSize = 56.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(time, fontSize = if (state.cameraEnabled) 36.sp else 56.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
             Text(DateFormat.format("EEEE, d MMMM", now).toString(), color = Color(0xFF94A3B8))
         }
@@ -378,9 +431,14 @@ private fun BottomBar(state: ScreenState, pager: PagerState, actions: ScreenActi
                     .background(Color(0xFF60A5FA), CircleShape),
             )
         }
-        TextButton(onClick = { actions.speak() }) { Text("Speak") }
+        if (!state.live) TextButton(onClick = { actions.speak() }) { Text("Dictate") }
         Button(onClick = actions::toggleLive) {
-            Text(if (state.speaking || state.live) "Stop" else "Live")
+            Text(when {
+                state.connecting -> "Cancel"
+                state.live -> "End live"
+                state.speaking -> "Stop"
+                else -> "Let’s go live"
+            }, maxLines = 1)
         }
     }
 }
