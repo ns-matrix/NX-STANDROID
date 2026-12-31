@@ -16,6 +16,8 @@ import org.json.JSONObject
 
 /** Client for any OpenAI-compatible chat completions API. */
 object Assistant {
+    private const val GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
+    private const val GEMINI_MODEL = "gemini-3.8-flash"
     private val http = OkHttpClient.Builder().callTimeout(60, TimeUnit.SECONDS).build()
     private val main = Handler(Looper.getMainLooper())
 
@@ -66,12 +68,16 @@ object Assistant {
         JSONObject().put("role", role).put("content", content)
 
     private fun complete(settings: Settings, messages: JSONArray, tools: JSONArray?): JSONObject {
-        val url = Helpers.chatUrl(settings.aiBaseUrl) ?: error("The AI base URL must use https")
-        val body = JSONObject().put("model", settings.aiModel).put("messages", messages)
+        val gemini = settings.aiModel.isBlank()
+        val base = if (gemini) GEMINI_BASE else settings.aiBaseUrl
+        val key = if (gemini) settings.apiKey else settings.aiKey
+        val model = if (gemini) GEMINI_MODEL else settings.aiModel
+        val url = Helpers.chatUrl(base) ?: error("The AI base URL must use https")
+        val body = JSONObject().put("model", model).put("messages", messages)
         if (tools != null) body.put("tools", tools)
         val request = Request.Builder()
             .url(url)
-            .apply { if (settings.aiKey.isNotBlank()) header("Authorization", "Bearer ${settings.aiKey}") }
+            .apply { if (key.isNotBlank()) header("Authorization", "Bearer $key") }
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         http.newCall(request).execute().use { response ->

@@ -20,6 +20,11 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.nxmatrix.standby.logic.Mood
+import com.nxmatrix.standby.logic.Record
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
@@ -88,6 +93,12 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private var requestedPage by mutableStateOf<Int?>(null)
     private val drafts = mutableStateMapOf<Int, String>()
     private var live: GeminiLiveClient? = null
+    private var mood by mutableStateOf(Mood.NEUTRAL)
+    private var panelUrl by mutableStateOf<String?>(null)
+    private var answer by mutableStateOf<String?>(null)
+    private var lastFace = 0L
+    private val handler = Handler(Looper.getMainLooper())
+    private val calm = Runnable { mood = Mood.NEUTRAL }
     private var tracker: FaceTracker? = null
 
     /** Widget being bound or configured; survives activity recreation. */
@@ -163,6 +174,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                     ScreenState(
                         widgetIds, aiState, level, gaze, eyePalette, notice, route.label,
                         webUrl, MessageHub.messages.toList(), drafts.toMap(), locked, busy, reviewId,
+                        mood, panelUrl, answer,
                     ),
                     pager,
                     this,
@@ -183,9 +195,18 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         widgetHost.startListening()
         eyePalette = settings.eyeTheme
         route = settings.audioRoute
+        Board.onCheckIn = { entry ->
+            showMood(Mood.SURPRISED)
+            if (!isLocked()) {
+                val question = "How is this task going: ${entry.text}?"
+                notice = question
+                if (live == null) speaker.say(question, route)
+            }
+        }
         webUrl = Helpers.webUrl(settings.webUrl)
         if (settings.eyeFollows && granted(Manifest.permission.CAMERA)) {
-            tracker = FaceTracker(this) { gaze = it }.also { it.start() }
+            lastFace = SystemClock.elapsedRealtime()
+            tracker = FaceTracker(this, ::onFace).also { it.start() }
         }
     }
 
@@ -199,6 +220,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     override fun onStop() {
+        Board.onCheckIn = null
         live?.stop()
         tracker?.stop()
         tracker = null
@@ -239,6 +261,26 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     private fun granted(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    // Emotions
+
+    private fun showMood(next: Mood, forMs: Long = 8_000) {
+        handler.removeCallbacks(calm)
+        mood = next
+        handler.postDelayed(calm, forMs)
+    }
+
+    /** The eyes doze when nobody is there and perk up when someone returns. */
+    private fun onFace(face: Gaze?) {
+        gaze = face
+        val now = SystemClock.elapsedRealtime()
+        if (face != null) {
+            lastFace = now
+            if (mood == Mood.SLEEPY) showMood(Mood.SURPRISED, 2_000)
+        } else if (now - lastFace > 60_000 && mood == Mood.NEUTRAL) {
+            mood = Mood.SLEEPY
+        }
+    }
 
     // Widgets
 
@@ -466,6 +508,24 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         }.getOrElse { "Cannot open Clock. Check screen pinning or install a Clock app." }
     }
 
+    override fun closePanel() {
+        panelUrl = null
+    }
+
+    override fun closeAnswer() {
+        answer = null
+    }
+
+    override fun shareAnswer() {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, answer ?: return)
+        runCatching { startActivity(Intent.createChooser(send, "Share")) }
+    }
+
+    override fun showDayRecord() {
+        answer = DayLog.today(this)
+    }
+
     override fun command(text: String) {
         if (text.isBlank() || isLocked() || busy) return
         val input = text.trim()
@@ -487,15 +547,30 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             if (message?.canReply == true) speak(message, false) else notice = missing
             return
         }
+        Record.taskCommand(input)?.let { (task, every) ->
+            notice = Board.add("task", task, every = every)
+            return
+        }
+        Record.searchCommand(input)?.let {
+            panelUrl = Record.searchUrl(it)
+            return
+        }
         if (!settings.aiReady) {
-            notice = "Set up a model and base URL in NX StandBy"
+            notice = "Add a Gemini key or another AI model in NX StandBy"
             return
         }
         busy = true
         notice = "Thinking..."
         Assistant.command(settings, text, this) { result ->
             busy = false
-            notice = result.getOrElse { it.message ?: "AI request failed" }
+            result.onSuccess {
+                notice = null
+                answer = it
+                if (live == null && !isLocked()) speaker.say(it.take(600), route)
+            }.onFailure {
+                showMood(Mood.SAD)
+                notice = it.message ?: "AI request failed"
+            }
         }
     }
 
@@ -526,6 +601,8 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         if (MessageHub.reply(this, message, text)) {
             drafts.remove(message.id)
             notice = "Passed reply to WhatsApp for ${message.sender}"
+            DayLog.add(this, "Replied to ${message.sender} on WhatsApp")
+            showMood(Mood.HAPPY)
         } else {
             notice = "Could not send. Open WhatsApp to reply."
         }
@@ -540,7 +617,8 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         return when (name) {
             "add_note", "add_widget", "add_task", "set_reminder" -> {
                 requestedPage = PAGES.indexOf("board")
-                Board.add(name.substringAfter('_'), args.optString("text"), args.optString("time"))
+                val every = Record.interval(args.optString("every_minutes")) ?: return "Invalid interval"
+                Board.add(name.substringAfter('_'), args.optString("text"), args.optString("time"), every)
             }
             "list_tasks", "list_notes" -> {
                 requestedPage = PAGES.indexOf("board")
@@ -549,7 +627,21 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             }
             "complete_task" -> {
                 requestedPage = PAGES.indexOf("board")
-                Board.complete(args.optString("id"))
+                Board.complete(args.optString("id")).also {
+                    if (it == "Task completed") showMood(Mood.HAPPY)
+                }
+            }
+            "record_update" -> Board.update(args.optString("id"), args.optString("text"))
+            "show_day_record" -> DayLog.today(this).also { answer = it }
+            "web_search" -> {
+                val query = args.optString("query").trim()
+                if (query.isEmpty()) return "Nothing to search"
+                panelUrl = Record.searchUrl(query)
+                "Results are shown to the user. You cannot read them; answer from what you know and say so."
+            }
+            "set_emotion" -> {
+                showMood(Record.mood(args.optString("mood")) ?: return "Unknown mood")
+                "Done"
             }
             "set_alarm", "set_timer", "show_alarms" -> clock(name, args)
             "reply_by_name", "read_whatsapp" -> {

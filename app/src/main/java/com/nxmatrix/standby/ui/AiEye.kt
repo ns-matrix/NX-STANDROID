@@ -21,6 +21,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import com.nxmatrix.standby.logic.Mood
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import com.nxmatrix.standby.live.AiEyeState
@@ -41,6 +44,7 @@ fun AiEye(
     gaze: Gaze?,
     happy: Boolean,
     theme: Int,
+    mood: Mood,
     modifier: Modifier = Modifier,
 ) {
     val transition = rememberInfiniteTransition(label = "eye")
@@ -91,7 +95,13 @@ fun AiEye(
     }
 
     Canvas(modifier) {
-        val radius = size.minDimension * 0.19f * (breath + voice * 0.3f)
+        val grow = if (mood == Mood.SURPRISED) 1.2f else 1f
+        val radius = size.minDimension * 0.19f * grow * (breath + voice * 0.3f)
+        val openness = when (mood) {
+            Mood.SLEEPY -> 0.18f
+            Mood.SAD -> 0.6f
+            else -> 1f
+        }
         val spacing = size.minDimension * 0.3f
         val look = Offset(lookX.value * radius * 0.35f, lookY.value * radius * 0.3f)
         for (side in listOf(-1f, 1f)) {
@@ -105,7 +115,14 @@ fun AiEye(
                 radius = radius * 1.6f,
                 center = eye,
             )
-            if (happy || joy > 0.72f) {
+            if (mood == Mood.LOVE) {
+                drawHeart(eye, radius * 0.75f * breath)
+                continue
+            }
+            if (mood == Mood.SAD) {
+                drawCircle(Color(0xFF7DD3FC), radius * 0.13f, eye + Offset(side * radius * 0.5f, radius * 0.75f))
+            }
+            if (happy || mood == Mood.HAPPY || (mood == Mood.NEUTRAL && joy > 0.72f)) {
                 drawArc(
                     color = accent,
                     startAngle = 200f,
@@ -122,7 +139,7 @@ fun AiEye(
                 )
                 continue
             }
-            scale(scaleX = 1f, scaleY = lid.value, pivot = eye) {
+            scale(scaleX = 1f, scaleY = lid.value * openness, pivot = eye) {
                 val ring = radius * 0.78f
                 drawCircle(accent.copy(alpha = 0.35f), ring, eye, style = Stroke(6f))
                 drawArc(
@@ -152,4 +169,16 @@ fun AiEye(
             }
         }
     }
+}
+
+private fun DrawScope.drawHeart(center: Offset, size: Float) {
+    val path = Path().apply {
+        moveTo(center.x, center.y + size * 0.8f)
+        cubicTo(center.x - size * 1.6f, center.y - size * 0.2f, center.x - size * 0.6f, center.y - size * 1.2f,
+            center.x, center.y - size * 0.35f)
+        cubicTo(center.x + size * 0.6f, center.y - size * 1.2f, center.x + size * 1.6f, center.y - size * 0.2f,
+            center.x, center.y + size * 0.8f)
+        close()
+    }
+    drawPath(path, Color(0xFFF472B6))
 }

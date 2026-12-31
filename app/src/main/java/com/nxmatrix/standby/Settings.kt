@@ -69,7 +69,8 @@ class Settings(context: Context) {
         get() = prefs.getString("aiModel", "").orEmpty()
         set(value) = prefs.edit().putString("aiModel", value.trim()).apply()
 
-    val aiReady: Boolean get() = aiBaseUrl.isNotBlank() && aiModel.isNotEmpty()
+    val aiReady: Boolean
+        get() = if (aiModel.isBlank()) apiKey.isNotBlank() else aiBaseUrl.isNotBlank()
 
     var widgetIds: List<Int>
         get() = prefs.getString("widgetIds", "").orEmpty()

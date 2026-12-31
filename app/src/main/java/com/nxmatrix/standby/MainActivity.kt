@@ -140,6 +140,10 @@ class MainActivity : ComponentActivity() {
             Field("Base URL", settings.aiBaseUrl) { settings.aiBaseUrl = it }
             Field("API key (optional for keyless servers)", settings.aiKey, secret = true) { settings.aiKey = it }
             Field("Model name", settings.aiModel) { settings.aiModel = it }
+            Text(
+                "Leave the model name empty to use Gemini with the Gemini API key below.",
+                style = MaterialTheme.typography.bodySmall,
+            )
 
             Permission("Reminder notifications", Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)) { askNotifications() }
             Heading("Voice (Gemini Live)")

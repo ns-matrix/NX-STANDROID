@@ -20,6 +20,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.nxmatrix.standby.logic.Mood
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -81,6 +86,9 @@ data class ScreenState(
     val locked: Boolean,
     val busy: Boolean,
     val reviewId: Int?,
+    val mood: Mood,
+    val panelUrl: String?,
+    val answer: String?,
 )
 
 /** Everything the user can do. */
@@ -97,6 +105,10 @@ interface ScreenActions {
     fun draft(message: Message)
     fun editDraft(id: Int, text: String)
     fun send(message: Message)
+    fun closePanel()
+    fun closeAnswer()
+    fun shareAnswer()
+    fun showDayRecord()
 }
 
 @Composable
@@ -125,29 +137,43 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
         // The eyes stay behind every page and fade back where there is content.
         Box(Modifier.fillMaxSize()) {
             if (pager.currentPage != PAGES.indexOf("web")) {
-                AiEye(state.ai, state.level, state.gaze, happy, state.theme, Modifier.fillMaxSize())
+                AiEye(state.ai, state.level, state.gaze, happy, state.theme, state.mood, Modifier.fillMaxSize())
             }
             if (pager.currentPage != 0) {
                 Box(Modifier.fillMaxSize().background(Color(0xAA000000)))
             }
         }
         Column(Modifier.fillMaxSize().imePadding().offset(shift.dp, shift.dp)) {
-            HorizontalPager(
-                state = pager,
-                modifier = Modifier.weight(1f),
-                // A web page needs horizontal swipes itself; use the dots there.
-                userScrollEnabled = pager.currentPage != PAGES.indexOf("web"),
-            ) { page ->
-                if (state.locked && PAGES[page] in listOf("messages", "board")) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Button(onClick = actions::unlock) { Text("Unlock to view") }
+            Row(Modifier.weight(1f)) {
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    HorizontalPager(
+                        state = pager,
+                        modifier = Modifier.fillMaxSize(),
+                        // A web page needs horizontal swipes itself; use the dots there.
+                        userScrollEnabled = pager.currentPage != PAGES.indexOf("web"),
+                    ) { page ->
+                        if (state.locked && PAGES[page] in listOf("messages", "board")) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Button(onClick = actions::unlock) { Text("Unlock to view") }
+                            }
+                        } else when (PAGES[page]) {
+                            "board" -> BoardPage(actions)
+                            "home" -> Home(state, now, actions) { pokes++ }
+                            "widgets" -> Widgets(state.widgetIds, actions)
+                            "web" -> WebPanel(state.webUrl)
+                            else -> Messages(state, actions)
+                        }
                     }
-                } else when (PAGES[page]) {
-                    "board" -> BoardPage(actions)
-                    "home" -> Home(state, now, actions) { pokes++ }
-                    "widgets" -> Widgets(state.widgetIds, actions)
-                    "web" -> WebPanel(state.webUrl)
-                    else -> Messages(state, actions)
+                    if (!state.locked && state.answer != null) {
+                        AnswerCard(state.answer, actions, Modifier.align(Alignment.BottomStart))
+                    }
+                }
+                // Half-screen browser for searches.
+                if (!state.locked && state.panelUrl != null) {
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        TextButton(onClick = actions::closePanel) { Text("Close browser") }
+                        Box(Modifier.weight(1f)) { WebPanel(state.panelUrl) }
+                    }
                 }
             }
             if (!state.locked && !state.notice.isNullOrBlank()) {
@@ -332,6 +358,7 @@ private fun BottomBar(state: ScreenState, pager: PagerState, actions: ScreenActi
 private fun BoardPage(actions: ScreenActions) {
     var value by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf("") }
+    var every by remember { mutableStateOf(0) }
     val entries = Board.entries.sortedBy { it.done }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -343,10 +370,16 @@ private fun BoardPage(actions: ScreenActions) {
                     label = { Text("Write something") }, maxLines = 3)
                 listOf("note", "task", "widget").forEach { kind ->
                     TextButton(enabled = value.isNotBlank(), onClick = {
-                        feedback = Board.add(kind, value)
+                        feedback = Board.add(kind, value, every = every)
                         if (feedback.startsWith("Saved")) value = ""
                     }) { Text("+ $kind") }
                 }
+            }
+            Row {
+                TextButton(onClick = {
+                    every = when (every) { 0 -> 30; 30 -> 60; 60 -> 120; else -> 0 }
+                }) { Text(if (every == 0) "Task check-ins: off" else "Check in every $every min") }
+                TextButton(onClick = actions::showDayRecord) { Text("Day record") }
             }
             Text(feedback.ifEmpty { "Speak to set reminders or alarms. Your newest widget appears on Home." },
                 color = Color(0xFF94A3B8))
@@ -362,12 +395,32 @@ private fun BoardPage(actions: ScreenActions) {
                         Text(entry.text, color = if (entry.done) Color.Gray else Color.White)
                     }
                     if (entry.kind == "task") {
+                        // Type the progress in the box above, then tap this.
+                        if (!entry.done) {
+                            TextButton(enabled = value.isNotBlank(), onClick = {
+                                feedback = Board.update(entry.id, value)
+                                value = ""
+                            }) { Text("Log update") }
+                        }
                         TextButton(onClick = { feedback = Board.complete(entry.id, !entry.done) }) {
                             Text(if (entry.done) "Reopen" else "Complete")
                         }
                     }
                     TextButton(onClick = { Board.remove(entry); feedback = "Removed" }) { Text("Remove") }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnswerCard(text: String, actions: ScreenActions, modifier: Modifier) {
+    Surface(modifier.padding(12.dp).fillMaxWidth(), color = Color(0xF2111D2C), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Text(text, Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()), color = Color.White)
+            Row {
+                TextButton(onClick = actions::closeAnswer) { Text("Close") }
+                TextButton(onClick = actions::shareAnswer) { Text("Share") }
             }
         }
     }

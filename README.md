@@ -149,3 +149,15 @@ app/src/main/java/com/nxmatrix/standby/
   logic/                 pure rules, unit tested
   ui/                    Compose screens
 ```
+
+## Assistant, tasks and day record
+
+- AI for typed and dictated commands: set a model on any OpenAI-compatible server, or leave
+  the model name empty to use Gemini with your Gemini API key.
+- Say or type `add task call Ravi every 2 hours`. Check-ins arrive as notifications you can
+  answer in place. Android may delay them by some minutes to save battery.
+- **Day record** on the Board page lists today's tasks, updates and replies as bullets, and
+  can be shared as text.
+- `search ...` opens results in a half-screen browser. The AI cannot read that page.
+- The eyes react to replies, completed tasks, errors and whether a face is in view. Face
+  detection does not identify who it is.
