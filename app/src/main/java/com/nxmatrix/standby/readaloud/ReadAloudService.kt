@@ -22,12 +22,38 @@ class ReadAloudService : NotificationListenerService() {
     private var speaker: Speaker? = null
     private val recent = RecentKeys()
 
-    override fun onCreate() {
-        super.onCreate()
-        speaker = Speaker(this)
+    companion object {
+        private var instance: ReadAloudService? = null
+        private var active = false
+        fun session(context: android.content.Context, enabled: Boolean) {
+            active = enabled
+            if (enabled) {
+                if (instance != null) instance?.restore()
+                else if (com.nxmatrix.standby.BuildConfig.READ_ALOUD) runCatching {
+                    NotificationListenerService.requestRebind(android.content.ComponentName(context, ReadAloudService::class.java))
+                }
+            } else {
+                instance?.release()
+                instance?.requestUnbind()
+                instance = null
+                MessageHub.messages.clear()
+            }
+        }
+    }
+
+    private fun release() {
+        speaker?.shutdown()
+        speaker = null
     }
 
     override fun onListenerConnected() {
+        if (!active) { requestUnbind(); return }
+        instance = this
+        restore()
+    }
+
+    private fun restore() {
+        if (speaker == null) speaker = Speaker(this)
         // Rebuild reply actions after a process restart without replaying speech or AI requests.
         val active = runCatching { activeNotifications }.getOrNull() ?: return
         MessageHub.messages.clear()
@@ -40,11 +66,13 @@ class ReadAloudService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        if (instance === this) instance = null
+        release()
         MessageHub.messages.clear()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn != null && Rules.isWhatsApp(sbn.packageName)) collect(sbn, restoring = false)
+        if (active && sbn != null && Rules.isWhatsApp(sbn.packageName)) collect(sbn, restoring = false)
     }
 
     private fun collect(sbn: StatusBarNotification, restoring: Boolean) {
@@ -99,6 +127,7 @@ class ReadAloudService : NotificationListenerService() {
         MessageHub.messages.clear()
         speaker?.shutdown()
         speaker = null
+        if (instance === this) instance = null
         super.onDestroy()
     }
 }

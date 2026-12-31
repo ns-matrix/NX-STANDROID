@@ -1,6 +1,8 @@
 package com.nxmatrix.standby
 
 import android.Manifest
+import com.nxmatrix.standby.charging.ChargeWatchService
+import com.nxmatrix.standby.readaloud.ReadAloudService
 import android.provider.AlarmClock
 import android.speech.RecognizerIntent
 import com.nxmatrix.standby.logic.Commands
@@ -91,6 +93,140 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private val tilt = com.nxmatrix.standby.logic.HeadGesture()
     private var tiltProgress by mutableFloatStateOf(0f)
     private var speaking by mutableStateOf(false)
+    private lateinit var music: Music
+    private var presenceRequired = false
+    private var present = false
+    private var smiling = false
+    private var arrived = false
+    private var leaving = false
+    private val monitor = android.os.Handler(android.os.Looper.getMainLooper())
+    private val mute = Runnable {
+        if (present) Journal.record(this, "Face left view")
+        present = false
+        silence()
+        notice = "No face visible · microphone off"
+    }
+    private val leave = Runnable { closeSession() }
+    private val micTimeout = Runnable {
+        live?.stop()
+        notice = "Live ended after inactivity"
+    }
+
+    private fun silence() {
+        cancelVoice()
+        live?.stop()
+        speaker.stop()
+        music.stop()
+        ReadAloudService.session(this, false)
+    }
+
+    private fun closeSession() {
+        if (leaving) return
+        leaving = true
+        monitor.removeCallbacksAndMessages(null)
+        silence()
+        tracker?.stop()
+        tracker = null
+        unpin()
+        finishAndRemoveTask()
+    }
+
+    private fun watchdog() {
+        if (!presenceRequired) return
+        monitor.removeCallbacks(mute)
+        monitor.removeCallbacks(leave)
+        monitor.postDelayed(mute, 2000)
+        monitor.postDelayed(leave, 15000)
+    }
+
+    private fun observe(face: Gaze?) {
+        if (leaving || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        if (settings.eyeFollows) gaze = face
+        if (face == null) return
+        watchdog()
+        if (!present) {
+            present = true
+            Journal.record(this, "Face entered view")
+            ReadAloudService.session(this, true)
+            if (notice == "No face visible · microphone off") notice = null
+            syncWake()
+        }
+        if (!arrived && !isLocked()) {
+            arrived = true
+            if (settings.greet && !busy && live == null && !speaking) {
+                speaker.say("Hi! What are you working on today?", route)
+            }
+        }
+        if (!smiling && face.smile > 0.82f) {
+            smiling = true
+            Journal.record(this, "Smile detected")
+        }
+        if (face.smile < 0.4f) smiling = false
+    }
+
+    private fun waveHello() {
+        if (leaving || !present || busy || asking || speaking || live != null || speechTarget != null ||
+            !hasWindowFocus() || isLocked() || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        Journal.record(this, "Hand wave")
+        notice = "Hello! Listening…"
+        when {
+            settings.gestureLive -> toggleLive()
+            canListen() -> wake.once { runVoice(it) }
+            else -> speak(null, false)
+        }
+    }
+
+    private fun requestCall(name: String, mode: String): String {
+        if (!granted(Manifest.permission.READ_CONTACTS)) return "Allow contacts in settings"
+        if (!settings.wakeEnabled || !granted(Manifest.permission.RECORD_AUDIO))
+            return "Enable wake listening and microphone for call confirmation"
+        if (asking || pendingCall != null) return "Review the current request first"
+        val target = runCatching { Phone.resolve(this, name, mode) }.getOrElse {
+            return it.message ?: "Cannot look up contact"
+        }
+        if (live != null || busy) {
+            pendingCall = target
+            live?.stop()
+        } else confirmCall(target)
+        return "Review $mode call to ${target.name}"
+    }
+
+    private var pendingCall: Target? = null
+
+    private fun confirmCall(target: Target) {
+        if (!canListen()) { notice = "Call cancelled. Voice unavailable."; return }
+        cancelVoice()
+        val token = epoch
+        asking = true
+        speaker.stop()
+        val kind = if (target.mode == "phone") "phone" else "WhatsApp ${target.mode}"
+        notice = "$kind · ${target.name} · ${target.number}"
+        voiceTimer.postDelayed({
+            if (token == epoch && asking) {
+                cancelVoice()
+                notice = "Call cancelled"
+                syncWake()
+            }
+        }, 35000)
+        speaker.say("Start a $kind call to ${target.name}, ending in ${target.number.takeLast(4).toList().joinToString(" ")}? Say confirm call or cancel.", route) {
+            voiceTimer.postDelayed({
+                if (token != epoch || !canListen()) return@postDelayed
+                notice = "Say confirm call or cancel"
+                wake.once { answer ->
+                    val approved = token == epoch && canListen() && Commands.approveCall(answer)
+                    cancelVoice()
+                    notice = if (approved) {
+                        music.stop()
+                        unpin()
+                        runCatching { Phone.launch(this, target) }.getOrElse { "Call failed. Check contact and app." }
+                            .also { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+                    } else "Call cancelled"
+                    syncWake()
+                }
+            }, 600)
+        }
+    }
+
     private var currentPage = 0
     private var wakeStatus by mutableStateOf("")
     private var voiceDraft: Message? = null
@@ -104,7 +240,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         }
     }
 
-    private fun canListen() = com.nxmatrix.standby.audio.Speaker.activePlayers.intValue == 0 &&
+    private fun canListen() = !leaving && (!presenceRequired || present) && com.nxmatrix.standby.audio.Speaker.activePlayers.intValue == 0 &&
         settings.wakeEnabled && granted(Manifest.permission.RECORD_AUDIO) &&
         hasWindowFocus() && !isLocked() && !busy && !speaking && live == null &&
         !showPicker && speechTarget == null &&
@@ -116,6 +252,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     private fun cancelVoice() {
+        pendingCall = null
         epoch++
         voiceTimer.removeCallbacksAndMessages(null)
         asking = false
@@ -193,9 +330,8 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     private val unplugged = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (openedByCharger && intent.action == Intent.ACTION_POWER_DISCONNECTED) {
-                unpin()
-                finish()
+            if (intent.action == Intent.ACTION_POWER_DISCONNECTED) {
+                closeSession()
             }
         }
     }
@@ -213,6 +349,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
+        music = Music(this) { notice = it }
         Board.init(this)
         speaker = com.nxmatrix.standby.audio.Speaker(this) { speaking = it }
         settings = Settings(this)
@@ -279,11 +416,19 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     override fun onStart() {
         super.onStart()
         widgetHost.startListening()
+        if (!ChargeWatchService.plugged(this)) {
+            Toast.makeText(this, "Connect a charger to start StandBy", Toast.LENGTH_LONG).show()
+            closeSession()
+            return
+        }
+        ChargeWatchService.opened(this)
         eyePalette = settings.eyeTheme
         route = settings.audioRoute
         webUrl = Helpers.webUrl(settings.webUrl)
-        if ((settings.eyeFollows || settings.gestures) && granted(Manifest.permission.CAMERA)) {
-            tracker = FaceTracker(this, ::pose) { if (settings.eyeFollows) gaze = it }.also { it.start() }
+        presenceRequired = settings.departure && granted(Manifest.permission.CAMERA)
+        if ((settings.eyeFollows || settings.gestures || settings.wave || settings.departure || settings.journal || settings.greet) &&
+            granted(Manifest.permission.CAMERA)) {
+            tracker = FaceTracker(this, if (settings.wave) ::waveHello else null, ::pose, ::observe).also { it.start() }
         }
     }
 
@@ -305,6 +450,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     override fun onResume() {
         super.onResume()
+        if (leaving) return
+        if (!ChargeWatchService.plugged(this)) { closeSession(); return }
+        if (!presenceRequired) ReadAloudService.session(this, true)
+        watchdog()
         window.decorView.post { syncWake() }
         locked = isLocked()
         if (settings.lockInApp && !pinned()) {
@@ -314,7 +463,9 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     override fun onPause() {
-        cancelVoice()
+        monitor.removeCallbacksAndMessages(null)
+        present = false
+        silence()
         super.onPause()
     }
 
@@ -600,8 +751,32 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     override fun command(text: String) = processCommand(text, false)
 
     private fun processCommand(text: String, readAnswer: Boolean) {
-        if (text.isBlank() || isLocked() || busy) return
+        if (leaving || text.isBlank() || isLocked() || busy) return
         val input = text.trim()
+        Commands.call(input)?.let { (name, mode) ->
+            notice = requestCall(name, mode)
+            return
+        }
+        Regex("""add contact (.+?) ([+]?[0-9][0-9 -]{5,})""", RegexOption.IGNORE_CASE)
+            .matchEntire(input)?.let {
+                unpin()
+                runCatching { startActivity(Phone.insert(it.groupValues[1], it.groupValues[2])) }
+                    .onFailure { notice = "Contacts app unavailable" }
+                return
+            }
+        Regex("""(play|pause|resume|stop|next|previous) (?:music|song|track)(?: (.+))?""", RegexOption.IGNORE_CASE)
+            .matchEntire(input)?.let {
+                notice = music.control(it.groupValues[1].lowercase(), it.groupValues[2])
+                return
+            }
+        if (input.startsWith("check in ", true)) {
+            if (settings.journal) {
+                Journal.record(this, "Self report: " + input.drop(9))
+                notice = "Check-in recorded locally"
+                speaker.say("Thanks for checking in.", route)
+            } else notice = "Enable the local journal in Settings"
+            return
+        }
         Commands.page(input, currentPage, PAGES)?.let {
             requestedPage = PAGES.indexOf(it)
             notice = null
@@ -651,6 +826,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         notice = "Thinking..."
         Assistant.command(settings, text, this) { result ->
             busy = false
+            if (leaving || (presenceRequired && !present)) return@command
+            val call = pendingCall
+            pendingCall = null
+            if (call != null) { confirmCall(call); return@command }
             notice = result.getOrElse { it.message ?: "AI request failed" }
             val draft = voiceDraft
             voiceDraft = null
@@ -699,10 +878,12 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     // Actions the AI can take
 
     override fun run(name: String, args: JSONObject): String {
-        if (isLocked() || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+        if (leaving || (presenceRequired && !present) || isLocked() || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
             return "Unlock and return to StandBy before using tools"
         val audio = getSystemService(AudioManager::class.java)
         return when (name) {
+            "request_call" -> requestCall(args.optString("name"), args.optString("mode"))
+            "folder_music" -> music.control(args.optString("action"), args.optString("title"))
             "add_note", "add_widget", "add_task", "set_reminder" -> {
                 requestedPage = PAGES.indexOf("board")
                 Board.add(name.substringAfter('_'), args.optString("text"), args.optString("time"))
@@ -807,6 +988,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     private fun startLive() {
+        if (leaving || (presenceRequired && !present)) return
         if (settings.apiKey.isBlank()) {
             notice = "Add your Gemini API key in the NX StandBy app"
             return
@@ -814,6 +996,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         notice = null
         speaker.stop()
         cancelVoice()
+        monitor.postDelayed(micTimeout, 60000)
         live = GeminiLiveClient(
             context = this,
             apiKey = settings.apiKey,
@@ -821,10 +1004,20 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             route = route,
             tools = this,
             onState = { aiState = it },
-            onLevel = { level = it },
+            onLevel = {
+                level = it
+                if (it > 0.14f && live != null) {
+                    monitor.removeCallbacks(micTimeout)
+                    monitor.postDelayed(micTimeout, 60000)
+                }
+            },
             onEnded = { error ->
                 live = null
-                notice = error
+                monitor.removeCallbacks(micTimeout)
+                val call = pendingCall
+                pendingCall = null
+                if (call != null && error == null) confirmCall(call)
+                if (call == null) notice = error
                 val draft = voiceDraft
                 voiceDraft = null
                 if (error == null && draft != null) reviewByVoice(draft)

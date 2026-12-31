@@ -47,4 +47,15 @@ object Commands {
 
     fun confirm(text: String) = text.trim().trimEnd('.', '!').lowercase() in
         setOf("send", "send it", "confirm send")
+
+    fun approveCall(words: String) = key(words) == "confirm call"
+
+    fun call(words: String): Pair<String, String>? {
+        val match = Regex("""(?:(?:make a )?(?:whatsapp )?(audio|video) call(?: to)?|whatsapp call|call) (.+)""",
+            RegexOption.IGNORE_CASE).matchEntire(words.trim().trimEnd('.', '!')) ?: return null
+        val mode = match.groupValues[1].lowercase().ifEmpty {
+            if (words.startsWith("whatsapp", true)) "audio" else "phone"
+        }
+        return match.groupValues[2] to mode
+    }
 }

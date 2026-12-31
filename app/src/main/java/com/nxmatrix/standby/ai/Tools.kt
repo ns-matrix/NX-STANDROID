@@ -38,6 +38,8 @@ object Tools {
         "Use show_page for navigation, including next and previous. Use board for reminders and tasks. Report errors and Clock handoffs accurately. Be brief."
 
     private fun all() = listOf(
+        tool("request_call", "For a user-requested call only. Local voice confirmation required.", "name" to "Exact contact", "mode" to "phone, audio for WhatsApp, or video for WhatsApp"),
+        tool("folder_music", "Control local folder playback", "action" to "play, pause, resume, stop, next, previous", "title" to "Filename fragment or empty string"),
         tool("add_note", "Save a private note", "text" to "Note"),
         tool("add_task", "Add a pending task", "text" to "Task"),
         tool("list_tasks", "List pending tasks and ids"),

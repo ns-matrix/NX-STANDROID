@@ -1,6 +1,9 @@
 package com.nxmatrix.standby.camera
 
 import android.os.SystemClock
+import com.google.mlkit.vision.pose.*
+import com.google.mlkit.vision.pose.defaults.PoseDetectorOptions
+import com.nxmatrix.standby.logic.Wave
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.camera.core.CameraSelector
@@ -22,9 +25,13 @@ import java.util.concurrent.Executors
  */
 class FaceTracker(
     private val activity: ComponentActivity,
+    private val onWave: (() -> Unit)?,
     private val onPose: (Long, Int?, Float) -> Unit,
     private val onGaze: (Gaze?) -> Unit,
 ) {
+    private val wave = Wave()
+    private val wrists = if (onWave == null) null else PoseDetection.getClient(
+        PoseDetectorOptions.Builder().setDetectorMode(PoseDetectorOptions.STREAM_MODE).build())
     private val executor = Executors.newSingleThreadExecutor()
     private val detector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
@@ -76,7 +83,8 @@ class FaceTracker(
         val sideways = rotation == 90 || rotation == 270
         val width = if (sideways) proxy.height else proxy.width
         val height = if (sideways) proxy.width else proxy.height
-        detector.process(InputImage.fromMediaImage(image, rotation))
+        val frame = InputImage.fromMediaImage(image, rotation)
+        detector.process(frame)
             .addOnSuccessListener { faces ->
                 if (closed) return@addOnSuccessListener
                 val face = faces.firstOrNull { target != null && it.trackingId == target }
@@ -95,7 +103,27 @@ class FaceTracker(
                 }
             }
             .addOnFailureListener { if (!closed) onGaze(null) }
-            .addOnCompleteListener { proxy.close() }
+            .addOnCompleteListener { task ->
+                val box = if (task.isSuccessful) task.result.singleOrNull()?.boundingBox else null
+                val client = wrists
+                if (closed || client == null || box == null || box.width() == 0) {
+                    wave.sample(now, -1, 0f)
+                    proxy.close()
+                } else {
+                    client.process(frame).addOnSuccessListener { pose ->
+                        if (!closed) {
+                            val wrist = listOf(PoseLandmark.LEFT_WRIST, PoseLandmark.RIGHT_WRIST)
+                                .mapNotNull { pose.getPoseLandmark(it) }
+                                .filter { it.inFrameLikelihood >= 0.75f && it.position.y < box.bottom }
+                                .minByOrNull { it.position.y }
+                            if (wave.sample(now, wrist?.landmarkType ?: -1,
+                                    ((wrist?.position?.x ?: 0f) - box.exactCenterX()) / box.width())) {
+                                onWave?.invoke()
+                            }
+                        }
+                    }.addOnCompleteListener { proxy.close() }
+                }
+            }
     }
 
     fun stop() {
@@ -104,6 +132,7 @@ class FaceTracker(
             it.clearAnalyzer()
             provider?.unbind(it)
         }
+        wrists?.close()
         detector.close()
         executor.shutdown()
     }

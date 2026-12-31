@@ -8,6 +8,22 @@ class Settings(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    var wave: Boolean
+        get() = prefs.getBoolean("wave", true)
+        set(value) = prefs.edit().putBoolean("wave", value).apply()
+
+    var departure: Boolean
+        get() = prefs.getBoolean("departure", true)
+        set(value) = prefs.edit().putBoolean("departure", value).apply()
+
+    var journal: Boolean
+        get() = prefs.getBoolean("journal", false)
+        set(value) = prefs.edit().putBoolean("journal", value).apply()
+
+    var greet: Boolean
+        get() = prefs.getBoolean("greet", false)
+        set(value) = prefs.edit().putBoolean("greet", value).apply()
+
     var wakeEnabled: Boolean
         get() = prefs.getBoolean("wakeEnabled", false)
         set(value) = prefs.edit().putBoolean("wakeEnabled", value).apply()
@@ -29,7 +45,7 @@ class Settings(context: Context) {
         set(value) = prefs.edit().putBoolean("autoLaunch", value).apply()
 
     var landscapeOnly: Boolean
-        get() = prefs.getBoolean("landscapeOnly", true)
+        get() = prefs.getBoolean("landscapeOnly", false)
         set(value) = prefs.edit().putBoolean("landscapeOnly", value).apply()
 
     var readAloud: Boolean
