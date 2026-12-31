@@ -118,6 +118,8 @@ class GeminiLiveClient(
                     "generationConfig",
                     JSONObject().put("responseModalities", JSONArray().put("AUDIO")),
                 )
+                .put("systemInstruction", JSONObject().put("parts",
+                    JSONArray().put(JSONObject().put("text", Tools.instructions()))))
                 .put("tools", Tools.forGemini())
             webSocket.send(JSONObject().put("setup", setup).toString())
         }

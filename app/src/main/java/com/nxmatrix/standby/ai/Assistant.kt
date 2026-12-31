@@ -40,14 +40,14 @@ object Assistant {
         done: (Result<String>) -> Unit,
     ) {
         val messages = JSONArray()
-            .put(turn("system", "You run a phone StandBy screen. Use tools when useful. Be brief."))
+            .put(turn("system", Tools.instructions()))
             .put(turn("user", text))
         background(done) {
             repeat(4) {
                 val answer = complete(settings, messages, Tools.forOpenAi())
                 val calls = answer.optJSONArray("tool_calls")
                 if (calls == null || calls.length() == 0) {
-                    return@background answer.optString("content").ifBlank { "Done" }
+                    return@background answer.optString("content").ifBlank { "No answer returned" }
                 }
                 messages.put(answer)
                 for (i in 0 until calls.length()) {
@@ -58,7 +58,7 @@ object Assistant {
                     messages.put(turn("tool", result).put("tool_call_id", call.getString("id")))
                 }
             }
-            "Done"
+            "Tool limit reached. Check the board before retrying."
         }
     }
 
@@ -71,7 +71,7 @@ object Assistant {
         if (tools != null) body.put("tools", tools)
         val request = Request.Builder()
             .url(url)
-            .header("Authorization", "Bearer ${settings.aiKey}")
+            .apply { if (settings.aiKey.isNotBlank()) header("Authorization", "Bearer ${settings.aiKey}") }
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         http.newCall(request).execute().use { response ->

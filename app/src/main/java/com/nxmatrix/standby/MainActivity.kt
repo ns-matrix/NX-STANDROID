@@ -136,11 +136,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            Heading("AI replies and typed commands (OpenAI-compatible)")
+            Heading("AI replies, voice and typed commands (OpenAI-compatible)")
             Field("Base URL", settings.aiBaseUrl) { settings.aiBaseUrl = it }
-            Field("API key", settings.aiKey, secret = true) { settings.aiKey = it }
+            Field("API key (optional for keyless servers)", settings.aiKey, secret = true) { settings.aiKey = it }
             Field("Model name", settings.aiModel) { settings.aiModel = it }
 
+            Permission("Reminder notifications", Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)) { askNotifications() }
             Heading("Voice (Gemini Live)")
             Field("Gemini API key", settings.apiKey, secret = true) { settings.apiKey = it }
             Field("Gemini model", settings.model) { settings.model = it }

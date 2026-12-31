@@ -1,6 +1,10 @@
 package com.nxmatrix.standby
 
 import android.Manifest
+import android.provider.AlarmClock
+import android.speech.RecognizerIntent
+import com.nxmatrix.standby.logic.Commands
+import com.nxmatrix.standby.logic.Rules
 import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.appwidget.AppWidgetHost
@@ -122,6 +126,8 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
+        Board.init(this)
+        speaker = com.nxmatrix.standby.audio.Speaker(this)
         settings = Settings(this)
         openedByCharger = intent.getBooleanExtra(EXTRA_FROM_CHARGER, false)
         pendingId = savedInstanceState?.getInt(KEY_PENDING, pendingId) ?: pendingId
@@ -151,7 +157,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                 StandByScreen(
                     ScreenState(
                         widgetIds, aiState, level, gaze, theme, notice, route.label,
-                        webUrl, MessageHub.messages.toList(), drafts.toMap(),
+                        webUrl, MessageHub.messages.toList(), drafts.toMap(), locked,
                     ),
                     pager,
                     this,
@@ -180,6 +186,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     override fun onResume() {
         super.onResume()
+        locked = isLocked()
         if (settings.lockInApp && !pinned()) {
             // Android asks the user to confirm screen pinning.
             runCatching { startLockTask() }
@@ -196,6 +203,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     override fun onDestroy() {
+        speaker.shutdown()
         unregisterReceiver(unplugged)
         super.onDestroy()
     }
@@ -208,6 +216,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            locked = isLocked()
             WindowInsetsControllerCompat(window, window.decorView).apply {
                 systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -361,14 +370,120 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         settings.eyeTheme = theme
     }
 
+    private var speechTarget: Int? = null
+    private var confirmation: String? = null
+    private var busy = false
+    private lateinit var speaker: com.nxmatrix.standby.audio.Speaker
+    private var locked by mutableStateOf(true)
+    private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val id = speechTarget ?: return@registerForActivityResult
+        val expected = confirmation
+        speechTarget = null
+        confirmation = null
+        val words = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()?.trim().orEmpty()
+        when {
+            result.resultCode != RESULT_OK || words.isBlank() -> notice = "Cancelled. Nothing sent."
+            isLocked() -> notice = "Unlock and retry"
+            id == 0 -> command(words)
+            else -> {
+                val message = MessageHub.find(id)
+                when {
+                    message == null -> notice = "Notification changed. Select the chat again."
+                    expected == null -> notice = prepare(message, words)
+                    Commands.confirm(words) && drafts[id] == expected -> send(message)
+                    else -> notice = "Nothing sent. Review your draft."
+                }
+            }
+        }
+    }
+
+    private fun isLocked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    override fun unlock() = unlockThen { locked = isLocked() }
+
+    override fun speak(message: Message?, confirm: Boolean) = unlockThen {
+        if (live != null) {
+            notice = "Stop Live before dictating"
+            return@unlockThen
+        }
+        speechTarget = message?.id ?: 0
+        confirmation = if (confirm) message?.let { drafts[it.id] } else null
+        val prompt = when {
+            confirm -> "To ${message?.sender}: $confirmation — say Send or Cancel"
+            message != null -> "Dictate your reply to ${message.sender}"
+            else -> "Ask NX or say Reply to Priya saying …"
+        }
+        try {
+            speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt))
+        } catch (_: ActivityNotFoundException) {
+            notice = "Install a speech recognition app or type your command"
+        }
+    }
+
+    private fun prepare(message: Message, text: String): String {
+        if (!message.canReply || MessageHub.find(message.id) !== message || text.isBlank())
+            return "No active reply action. Open WhatsApp."
+        drafts[message.id] = text
+        requestedPage = PAGES.indexOf("messages")
+        return "Review reply to ${message.sender} and confirm send".also { notice = it }
+    }
+
+    private fun named(name: String) = Commands.unique(MessageHub.messages, name) { it.sender }
+
+    private fun clock(name: String, args: JSONObject): String {
+        val intent = when (name) {
+            "set_alarm" -> {
+                val time = Commands.alarm(args.optString("time")) ?: return "Use HH:mm"
+                Intent(AlarmClock.ACTION_SET_ALARM)
+                    .putExtra(AlarmClock.EXTRA_HOUR, time.hour)
+                    .putExtra(AlarmClock.EXTRA_MINUTES, time.minute)
+                    .putExtra(AlarmClock.EXTRA_MESSAGE, args.optString("text"))
+            }
+            "set_timer" -> {
+                val seconds = args.optString("seconds").toIntOrNull() ?: return "Invalid seconds"
+                if (seconds !in 1..86400) return "Use 1–86400 seconds"
+                Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            }
+            else -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
+        }
+        return runCatching {
+            startActivity(intent.putExtra(AlarmClock.EXTRA_SKIP_UI, false))
+            "Opened Clock. Check and confirm there."
+        }.getOrElse { "Cannot open Clock. Check screen pinning or install a Clock app." }
+    }
+
     override fun command(text: String) {
-        if (text.isBlank()) return
-        if (!settings.aiReady) {
-            notice = "Set up the AI provider in the NX StandBy app"
+        if (text.isBlank() || isLocked() || busy) return
+        val input = text.trim()
+        val missing = "No unique active chat. Pick the notification in Messages."
+        Commands.dictation(input)?.let { (name, words) ->
+            notice = named(name)?.let { prepare(it, words) } ?: missing
             return
         }
+        if (input.startsWith("read whatsapp from ", true)) {
+            val message = named(input.substring(19))
+            if (message == null) notice = missing else {
+                notice = "${message.sender}: ${message.text}"
+                speaker.say(Rules.spokenText(message.sender, message.text, false), route)
+            }
+            return
+        }
+        if (input.startsWith("reply to ", true)) {
+            val message = named(input.substring(9))
+            if (message?.canReply == true) speak(message, false) else notice = missing
+            return
+        }
+        if (!settings.aiReady) {
+            notice = "Set up a model and base URL in NX StandBy"
+            return
+        }
+        busy = true
         notice = "Thinking..."
         Assistant.command(settings, text, this) { result ->
+            busy = false
             notice = result.getOrElse { it.message ?: "AI request failed" }
         }
     }
@@ -379,8 +494,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             return
         }
         notice = "Writing a reply..."
+        val original = drafts[message.id]
         Assistant.draftReply(settings, message) { result ->
             result.onSuccess {
+                if (original != drafts[message.id] || MessageHub.find(message.id) !== message) return@onSuccess
                 drafts[message.id] = it
                 notice = "Check the reply, then tap Send"
             }.onFailure { notice = it.message }
@@ -393,10 +510,11 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     /** Replies are only ever sent from this button (or a voice reply in the car). */
     override fun send(message: Message) {
+        if (isLocked()) return
         val text = drafts[message.id].orEmpty()
         if (MessageHub.reply(this, message, text)) {
             drafts.remove(message.id)
-            notice = "Sent to ${message.sender}"
+            notice = "Passed reply to WhatsApp for ${message.sender}"
         } else {
             notice = "Could not send. Open WhatsApp to reply."
         }
@@ -405,8 +523,29 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     // Actions the AI can take
 
     override fun run(name: String, args: JSONObject): String {
+        if (isLocked() || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+            return "Unlock and return to StandBy before using tools"
         val audio = getSystemService(AudioManager::class.java)
         return when (name) {
+            "add_note", "add_widget", "add_task", "set_reminder" -> {
+                requestedPage = PAGES.indexOf("board")
+                Board.add(name.substringAfter('_'), args.optString("text"), args.optString("time"))
+            }
+            "list_tasks", "list_notes" -> {
+                requestedPage = PAGES.indexOf("board")
+                Board.entries.filter { it.kind == (if (name == "list_tasks") "task" else "note") && !it.done }
+                    .joinToString("\n") { "${it.id}: ${it.text}" }.ifEmpty { "None" }
+            }
+            "complete_task" -> {
+                requestedPage = PAGES.indexOf("board")
+                Board.complete(args.optString("id"))
+            }
+            "set_alarm", "set_timer", "show_alarms" -> clock(name, args)
+            "reply_by_name", "read_whatsapp" -> {
+                val message = named(args.optString("name")) ?: return "No unique active chat. Ask user to select."
+                if (name == "read_whatsapp") "${message.sender}: ${message.text}"
+                else prepare(message, args.optString("text"))
+            }
             "show_page" -> {
                 val page = PAGES.indexOf(args.optString("page"))
                 if (page < 0) return "Unknown page"
@@ -455,9 +594,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             "draft_reply" -> {
                 val id = args.optString("id").toIntOrNull()
                 val message = id?.let { MessageHub.find(it) } ?: return "Unknown message id"
-                drafts[message.id] = args.optString("text")
-                requestedPage = PAGES.indexOf("messages")
-                "Draft shown. Ask the user to check it and tap Send."
+                prepare(message, args.optString("text"))
             }
             else -> "Unknown action"
         }

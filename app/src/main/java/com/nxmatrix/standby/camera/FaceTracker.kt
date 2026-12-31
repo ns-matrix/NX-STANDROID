@@ -28,12 +28,16 @@ class FaceTracker(
     private val detector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .enableTracking()
+            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
             .build(),
     )
     private var provider: ProcessCameraProvider? = null
     private var analysis: ImageAnalysis? = null
     private var lastFrame = 0L
-    private var closed = false
+    private var target: Int? = null
+    private var lastSeen = 0L
+    @Volatile private var closed = false
 
     fun start() {
         val future = ProcessCameraProvider.getInstance(activity)
@@ -73,13 +77,21 @@ class FaceTracker(
         val height = if (sideways) proxy.width else proxy.height
         detector.process(InputImage.fromMediaImage(image, rotation))
             .addOnSuccessListener { faces ->
-                val face = faces.maxByOrNull { it.boundingBox.width() }?.boundingBox
-                if (!closed) {
-                    onGaze(
-                        face?.let { Helpers.gaze(it.exactCenterX(), it.exactCenterY(), width, height) },
-                    )
+                if (closed) return@addOnSuccessListener
+                val face = faces.firstOrNull { target != null && it.trackingId == target }
+                    ?: faces.maxByOrNull { it.boundingBox.width() }
+                if (face != null) {
+                    target = face.trackingId
+                    lastSeen = now
+                    val box = face.boundingBox
+                    val gaze = Helpers.gaze(box.exactCenterX(), box.exactCenterY(), width, height)
+                    onGaze(gaze.copy(smile = face.smilingProbability ?: 0f))
+                } else if (now - lastSeen > 450) {
+                    target = null
+                    onGaze(null)
                 }
             }
+            .addOnFailureListener { if (!closed) onGaze(null) }
             .addOnCompleteListener { proxy.close() }
     }
 

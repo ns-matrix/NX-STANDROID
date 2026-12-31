@@ -1,7 +1,7 @@
 package com.nxmatrix.standby.logic
 
 /** Where the eye should look: -1..1 on each axis, positive is screen right / down. */
-data class Gaze(val x: Float, val y: Float)
+data class Gaze(val x: Float, val y: Float, val smile: Float = 0f)
 
 enum class AudioRoute(val label: String) {
     AUTO("Auto"),

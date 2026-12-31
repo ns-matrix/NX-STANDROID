@@ -1,5 +1,7 @@
 package com.nxmatrix.standby.ui
 
+import com.nxmatrix.standby.Board
+import androidx.compose.foundation.layout.imePadding
 import android.appwidget.AppWidgetHostView
 import android.text.format.DateFormat
 import android.view.ViewGroup
@@ -62,7 +64,7 @@ import java.util.Date
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-val PAGES = listOf("home", "widgets", "web", "messages")
+val PAGES = listOf("home", "widgets", "web", "messages", "board")
 
 /** Everything the screen shows. */
 data class ScreenState(
@@ -76,6 +78,7 @@ data class ScreenState(
     val webUrl: String?,
     val messages: List<Message>,
     val drafts: Map<Int, String>,
+    val locked: Boolean,
 )
 
 /** Everything the user can do. */
@@ -86,6 +89,8 @@ interface ScreenActions {
     fun toggleLive()
     fun cycleAudio()
     fun nextTheme()
+    fun unlock()
+    fun speak(message: Message? = null, confirm: Boolean = false)
     fun command(text: String)
     fun draft(message: Message)
     fun editDraft(id: Int, text: String)
@@ -124,14 +129,19 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
                 Box(Modifier.fillMaxSize().background(Color(0xAA000000)))
             }
         }
-        Column(Modifier.fillMaxSize().offset(shift.dp, shift.dp)) {
+        Column(Modifier.fillMaxSize().imePadding().offset(shift.dp, shift.dp)) {
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.weight(1f),
                 // A web page needs horizontal swipes itself; use the dots there.
                 userScrollEnabled = pager.currentPage != PAGES.indexOf("web"),
             ) { page ->
-                when (PAGES[page]) {
+                if (state.locked && PAGES[page] in listOf("messages", "board")) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Button(onClick = actions::unlock) { Text("Unlock to view") }
+                    }
+                } else when (PAGES[page]) {
+                    "board" -> BoardPage(actions)
                     "home" -> Home(state, now, actions) { pokes++ }
                     "widgets" -> Widgets(state.widgetIds, actions)
                     "web" -> WebPanel(state.webUrl)
@@ -160,6 +170,15 @@ private fun Home(state: ScreenState, now: Long, actions: ScreenActions, onPoke: 
             }
             .padding(24.dp),
     ) {
+        if (!state.locked) {
+            val widget = Board.entries.firstOrNull { it.kind == "widget" }
+            if (widget != null) {
+                Surface(Modifier.align(Alignment.TopStart).fillMaxWidth(0.35f),
+                    color = Color(0xDD132331), shape = RoundedCornerShape(18.dp)) {
+                    Text(widget.text, Modifier.padding(14.dp), color = Color(0xFF81E6D9), maxLines = 3)
+                }
+            }
+        }
         Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End) {
             AnimatedContent(
                 targetState = timeFormat.format(Date(now)),
@@ -234,12 +253,16 @@ private fun Messages(state: ScreenState, actions: ScreenActions) {
                         if (message.canReply) {
                             Row {
                                 TextButton(onClick = { actions.draft(message) }) { Text("AI reply") }
+                                TextButton(onClick = { actions.speak(message) }) { Text("Dictate") }
                                 if (draft == null) {
                                     TextButton(onClick = { actions.editDraft(message.id, "") }) {
                                         Text("Write")
                                     }
                                 } else {
-                                    Button(onClick = { actions.send(message) }) { Text("Send") }
+                                    TextButton(onClick = { actions.speak(message, true) }, enabled = draft.isNotBlank()) {
+                                        Text("Voice confirm")
+                                    }
+                                    Button(onClick = { actions.send(message) }, enabled = draft.isNotBlank()) { Text("Send") }
                                 }
                             }
                         }
@@ -272,7 +295,7 @@ private fun BottomBar(state: ScreenState, pager: PagerState, actions: ScreenActi
     ) {
         TextButton(onClick = actions::cycleAudio) { Text("Audio: ${state.audioLabel}") }
         Text(
-            state.notice.orEmpty(),
+            if (state.locked) "" else state.notice.orEmpty(),
             color = Color(0xFFFCD34D),
             maxLines = 2,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -291,9 +314,54 @@ private fun BottomBar(state: ScreenState, pager: PagerState, actions: ScreenActi
                     .background(Color(0xFF60A5FA), CircleShape),
             )
         }
-        Box(Modifier.size(12.dp))
+        TextButton(onClick = { actions.speak() }) { Text("Speak") }
         Button(onClick = actions::toggleLive) {
-            Text(if (state.ai == AiEyeState.IDLE) "Talk" else "Stop (${state.ai.name.lowercase()})")
+            Text(if (state.ai == AiEyeState.IDLE) "Live" else "Stop (${state.ai.name.lowercase()})")
+        }
+    }
+}
+
+@Composable
+private fun BoardPage(actions: ScreenActions) {
+    var value by remember { mutableStateOf("") }
+    var feedback by remember { mutableStateOf("") }
+    val entries = Board.entries.sortedBy { it.done }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Text("My board  ·  ${entries.count { it.kind == "task" && !it.done }} pending",
+                fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value, { value = it }, Modifier.weight(1f),
+                    label = { Text("Write something") }, maxLines = 3)
+                listOf("note", "task", "widget").forEach { kind ->
+                    TextButton(enabled = value.isNotBlank(), onClick = {
+                        feedback = Board.add(kind, value)
+                        if (feedback.startsWith("Saved")) value = ""
+                    }) { Text("+ $kind") }
+                }
+            }
+            Text(feedback.ifEmpty { "Speak to set reminders or alarms. Your newest widget appears on Home." },
+                color = Color(0xFF94A3B8))
+        }
+        items(entries, key = { it.id }) { entry ->
+            Surface(Modifier.fillMaxWidth().animateItem(), shape = RoundedCornerShape(16.dp),
+                color = Color(0xEE111D2C)) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        val due = if (entry.due > 0) DateFormat.format(" · d MMM HH:mm", entry.due) else ""
+                        Text(entry.kind.uppercase() + due + if (entry.done) " · DONE" else "",
+                            color = Color(0xFF81E6D9), fontSize = 12.sp)
+                        Text(entry.text, color = if (entry.done) Color.Gray else Color.White)
+                    }
+                    if (entry.kind == "task") {
+                        TextButton(onClick = { feedback = Board.complete(entry.id, !entry.done) }) {
+                            Text(if (entry.done) "Reopen" else "Complete")
+                        }
+                    }
+                    TextButton(onClick = { Board.remove(entry); feedback = "Removed" }) { Text("Remove") }
+                }
+            }
         }
     }
 }

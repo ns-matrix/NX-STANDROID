@@ -27,6 +27,14 @@ class ReadAloudService : NotificationListenerService() {
         speaker = Speaker(this)
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        MessageHub.expire(sbn.key)
+    }
+
+    override fun onListenerDisconnected() {
+        MessageHub.messages.clear()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null || !Rules.isWhatsApp(sbn.packageName)) return
         val notification = sbn.notification
@@ -55,7 +63,7 @@ class ReadAloudService : NotificationListenerService() {
             CarNotifier.show(this, message, null)
             if (settings.aiReady) {
                 Assistant.draftReply(settings, message) { result ->
-                    result.onSuccess { CarNotifier.show(this, message, it) }
+                    result.onSuccess { if (MessageHub.find(message.id) === message) CarNotifier.show(this, message, it) }
                 }
             }
         }

@@ -64,6 +64,7 @@ class Speaker(context: Context) {
     }
 
     fun say(text: String, route: AudioRoute) {
+        if (route == AudioRoute.BLUETOOTH && AudioDevices.bluetooth(audio) == null) return
         if (!ready) return
         val id = "say-${System.nanoTime()}"
         val file = File(app.cacheDir, "$id.wav")

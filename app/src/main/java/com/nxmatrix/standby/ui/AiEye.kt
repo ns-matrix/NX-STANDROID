@@ -56,12 +56,13 @@ fun AiEye(
         animationSpec = infiniteRepeatable(tween(4000, easing = LinearEasing)),
         label = "rotation",
     )
+    val joy by animateFloatAsState(gaze?.smile ?: 0f, tween(180), label = "smile")
     val voice by animateFloatAsState(level, tween(100), label = "voice")
 
     val lookX = remember { Animatable(0f) }
     val lookY = remember { Animatable(0f) }
     val soft = spring<Float>(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow)
-    LaunchedEffect(gaze) {
+    LaunchedEffect(gaze?.x) {
         if (gaze != null) {
             lookX.animateTo(gaze.x, soft)
         } else {
@@ -71,7 +72,7 @@ fun AiEye(
             }
         }
     }
-    LaunchedEffect(gaze) { lookY.animateTo(gaze?.y ?: 0f, soft) }
+    LaunchedEffect(gaze?.y) { lookY.animateTo(gaze?.y ?: 0f, soft) }
 
     val lid = remember { Animatable(1f) }
     LaunchedEffect(Unit) {
@@ -104,7 +105,7 @@ fun AiEye(
                 radius = radius * 1.6f,
                 center = eye,
             )
-            if (happy) {
+            if (happy || joy > 0.72f) {
                 drawArc(
                     color = accent,
                     startAngle = 200f,
