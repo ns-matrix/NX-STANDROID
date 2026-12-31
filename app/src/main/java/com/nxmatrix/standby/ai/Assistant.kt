@@ -17,6 +17,13 @@ import org.json.JSONObject
 /** Client for any OpenAI-compatible chat completions API. */
 object Assistant {
     private val http = OkHttpClient.Builder().callTimeout(60, TimeUnit.SECONDS).build()
+    @Volatile private var session = 0L
+
+    fun cancelSession() {
+        session++
+        http.dispatcher.cancelAll()
+    }
+
     private val main = Handler(Looper.getMainLooper())
 
     fun draftReply(settings: Settings, message: Message, done: (Result<String>) -> Unit) {
@@ -42,8 +49,10 @@ object Assistant {
         val messages = JSONArray()
             .put(turn("system", Tools.instructions()))
             .put(turn("user", text))
+        val token = session
         background(done) {
             repeat(4) {
+                if (token != session) error("Session ended")
                 val answer = complete(settings, messages, Tools.forOpenAi())
                 val calls = answer.optJSONArray("tool_calls")
                 if (calls == null || calls.length() == 0) {
@@ -54,7 +63,7 @@ object Assistant {
                     val call = calls.getJSONObject(i)
                     val function = call.getJSONObject("function")
                     val args = JSONObject(function.optString("arguments").ifBlank { "{}" })
-                    val result = onMain { tools.run(function.getString("name"), args) }
+                    val result = onMain { check(token == session); tools.run(function.getString("name"), args) }
                     messages.put(turn("tool", result).put("tool_call_id", call.getString("id")))
                 }
             }

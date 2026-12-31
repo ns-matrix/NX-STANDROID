@@ -152,6 +152,8 @@ class MainActivity : ComponentActivity() {
                 if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
             }
             Toggle("Ask what I’m working on when I arrive", settings.greet) { settings.greet = it }
+            Toggle("Let AI answer questions about the latest visible cue", settings.shareCue) { settings.shareCue = it }
+            Text("Shares one event label with your AI provider on request. Your private journal stays on the phone.", style = MaterialTheme.typography.bodySmall)
             Toggle("Save visible cues and spoken check-ins locally", settings.journal) { settings.journal = it }
             Text("Show your face and wave above shoulder height. Say “check in I’m working” after your wake phrase. No images or recordings are saved.", style = MaterialTheme.typography.bodySmall)
             var log by remember { mutableStateOf<String?>(null) }

@@ -2,6 +2,62 @@
 
 An iPhone-StandBy-style screen for Android, written in Kotlin and Jetpack Compose.
 
+## Version 0.6 · Charging sessions
+
+Settings can be opened anytime. Plug in before opening StandBy, including from
+the tile. Enable **Open when charger is connected**, allow notifications and
+grant overlay access for automatic launch. Android schedules this as charging-only
+work and can delay it. Tap the charging notification if the system blocks launch.
+The sideways option checks the orientation at job start. Open StandBy manually
+if the phone was rotated later. No permanent charger foreground service is used.
+
+Unplugging closes StandBy even after manual launch. The camera, assistant
+microphone, folder player and WhatsApp listener stop. Scheduled reminders and
+system Clock alarms remain. Calls handed off to another app are controlled there.
+
+### Camera and microphone
+
+Grant camera permission. In good light, with one face and your upper body visible,
+raise a hand beside your face and wave back and forth twice within two seconds.
+An unlocked screen is required. The wrist must stay in frame. **Use Gemini Live
+for waves and head tilts** starts conversation mode if configured. Otherwise
+wave to dictate one request. Live ends after 60 seconds without significant audio.
+With departure detection enabled, two seconds without a visible face mutes the
+assistant, and 15 seconds closes the session. Any face counts. This is not
+identity verification. Disable departure detection if the camera is unavailable.
+
+### Phone, WhatsApp and music
+
+- Use **Add contact** in Settings or say “Add contact Priya +919876543210”
+  and review in Contacts. Use real numbers with country codes.
+- Allow contact lookup, microphone and offline wake listening. Use an exact
+  saved name with a single phone number. Say “Hey Nova, call Priya”,
+  “Hey Nova, WhatsApp audio call Priya” or “Hey Nova, WhatsApp video call Priya”.
+  Wait for the name and last four digits, then say “Confirm call” or “Cancel”.
+  **Dial after voice confirmation** permits direct phone calls. Without it,
+  confirm in the system dialer. Anyone nearby could confirm. Do not use for emergencies.
+- WhatsApp calling depends on a unique call shortcut in Android Contacts.
+  If unavailable, the app tries to open the chat for a manual call. This
+  integration targets standard WhatsApp. Check the number before proceeding.
+- Choose a music folder with audio files directly inside it. Say “Play music”,
+  “Play song Sunrise”, “Pause music”, “Resume music”, “Next track”, “Previous
+  track” or “Stop music”. The player releases audio on session exit.
+
+### Local observation journal
+
+Enable recording in **Presence and privacy**. The private observations.txt
+file keeps timestamped entry, departure, smile and wave events and explicit
+“Check in I feel happy today” statements. No camera frames are saved. “What
+did you notice?” reads the latest visible cue locally by default. Opt in to sharing the latest
+event label to ask your AI about it. A check-in through Gemini Live is sent
+to Google like other Live speech. Use the wake phrase outside Live for a
+local journal entry. A smile is a visible
+gesture, not an assessment of mood. The optional arrival greeting asks what
+you are working on. Use the wake phrase to respond. Open **View journal**
+for recent entries and **Export text file** to choose a destination. The log
+is trimmed after about 256 KB. Clear journal removes the private log only.
+Previously exported copies remain where you saved them.
+
 ## Version 0.5 · Voice activation and split view
 
 Enable **Listen for wake phrase while unlocked**, allow the microphone and set
@@ -100,8 +156,8 @@ and spoken replies may be visible or audible to others.
 
 ## Features
 
-- Opens when you connect a charger (optionally only when the phone is sideways)
-- Opens manually from the app or a Quick Settings tile
+- Requests launch when charging (optionally only when the phone is sideways)
+- Opens while plugged in from the app or a Quick Settings tile
 - Shows over the lock screen with clock, date and slight burn-in shifting
 - Hosts your Android widgets, one per swipeable page
 - Reads WhatsApp messages aloud when Bluetooth audio is connected
@@ -158,7 +214,7 @@ Android Auto.
 ## Privacy
 
 - AI reply drafts send the sender name and message text to your AI provider. With Android
-  Auto and an AI provider both set up, this happens for every incoming message.
+  Auto and an AI provider both set up, this happens for incoming messages during active sessions.
 - A Gemini voice session can ask for your recent messages.
 - Camera frames are processed on the phone and are not stored or sent.
 - The web panel runs that site's scripts inside the app.
@@ -184,7 +240,7 @@ app/src/main/java/com/nxmatrix/standby/
   StandByActivity.kt     StandBy screen, widgets, live session
   Settings.kt            saved preferences
   StandByTileService.kt  Quick Settings tile
-  charging/              charger watch service and boot receiver
+  charging/              charging job and boot receiver
   live/                  Gemini Live WebSocket and audio
   readaloud/             WhatsApp notification reader
   logic/                 pure rules, unit tested

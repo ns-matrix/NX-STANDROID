@@ -119,6 +119,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     private fun silence() {
+        Assistant.cancelSession()
         cancelVoice()
         live?.stop()
         speaker.stop()
@@ -712,6 +713,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     override fun unlock() = unlockThen { locked = isLocked() }
 
     override fun speak(message: Message?, confirm: Boolean) = unlockThen {
+        if (presenceRequired && !present) {
+            notice = "Face the camera to talk"
+            return@unlockThen
+        }
         if (busy) {
             notice = "Wait for the current command"
             return@unlockThen
@@ -799,7 +804,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                 notice = music.control(it.groupValues[1].lowercase(), it.groupValues[2])
                 return
             }
-        if (input.trimEnd('?', '.').equals("what did you notice", true)) {
+        if ((!settings.shareCue || !settings.aiReady) && input.trimEnd('?', '.').equals("what did you notice", true)) {
             notice = lastCue
             speaker.say(lastCue, route)
             return
@@ -861,7 +866,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         notice = "Thinking..."
         Assistant.command(settings, text, this) { result ->
             busy = false
-            if (leaving || (presenceRequired && !present)) return@command
+            if (leaving || (presenceRequired && !present) || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@command
             val call = pendingCall
             pendingCall = null
             if (call != null) { confirmCall(call); return@command }
@@ -917,6 +922,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             return "Unlock and return to StandBy before using tools"
         val audio = getSystemService(AudioManager::class.java)
         return when (name) {
+            "visible_cue" -> if (settings.shareCue) lastCue else "Camera cue sharing is off"
             "request_call" -> requestCall(args.optString("name"), args.optString("mode"))
             "folder_music" -> music.control(args.optString("action"), args.optString("title"))
             "add_note", "add_widget", "add_task", "set_reminder" -> {

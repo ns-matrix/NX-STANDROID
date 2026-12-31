@@ -109,7 +109,7 @@ object Board {
             .setSmallIcon(R.drawable.ic_standby).setContentTitle("NX reminder")
             .setContentText(item.text).setStyle(Notification.BigTextStyle().bigText(item.text))
             .setAutoCancel(true).setContentIntent(PendingIntent.getActivity(app, 0,
-                Intent(app, StandByActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
+                Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
         try {
             notifications.notify(item.id, 1, notification)
             entries[i] = item.copy(done = true)

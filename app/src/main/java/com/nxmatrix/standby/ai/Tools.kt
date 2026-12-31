@@ -38,6 +38,7 @@ object Tools {
         "Use show_page for navigation, including next and previous. Use board for reminders and tasks. Report errors and Clock handoffs accurately. Be brief."
 
     private fun all() = listOf(
+        tool("visible_cue", "Only when asked what you observed. Report the visible cue, never assume activity or mood. Ask the person how they feel or what they are doing."),
         tool("request_call", "For a user-requested call only. Local voice confirmation required.", "name" to "Exact contact", "mode" to "phone, audio for WhatsApp, or video for WhatsApp"),
         tool("folder_music", "Control local folder playback", "action" to "play, pause, resume, stop, next, previous", "title" to "Filename fragment or empty string"),
         tool("add_note", "Save a private note", "text" to "Note"),

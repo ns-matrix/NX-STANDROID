@@ -8,6 +8,10 @@ class Settings(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    var shareCue: Boolean
+        get() = prefs.getBoolean("shareCue", false)
+        set(value) = prefs.edit().putBoolean("shareCue", value).apply()
+
     var wave: Boolean
         get() = prefs.getBoolean("wave", true)
         set(value) = prefs.edit().putBoolean("wave", value).apply()
