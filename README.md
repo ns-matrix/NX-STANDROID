@@ -9,7 +9,13 @@ An iPhone-StandBy-style screen for Android, written in Kotlin and Jetpack Compos
 - Shows over the lock screen with clock, date and slight burn-in shifting
 - Hosts your Android widgets, one per swipeable page
 - Reads WhatsApp messages aloud when Bluetooth audio is connected
-- Voice chat with Gemini Live, with an animated "AI eye" that reacts to sound
+- Voice chat with Gemini Live that can control the app
+- Animated eyes that blink, react to sound and follow your face
+- Swipe between Home, Widgets, Web and Messages; swipe up on Home to change colour
+- AI reply drafts and typed commands through any OpenAI-compatible API
+- Voice output to Auto, Bluetooth or the phone speaker
+- Messages with voice reply in Android Auto
+- Optional screen pinning to stay in the app
 
 ## Get the APK
 
@@ -19,8 +25,8 @@ download `nx-standby-debug-apk`. Unzip it and install `app-full-debug.apk` on yo
 To build locally, open the folder in Android Studio, or run `./gradlew assembleFullDebug`
 (needs JDK 17 and Android SDK 35).
 
-Each GitHub build is signed with a new debug key. To install a newer build, uninstall
-the old one first, or build on your own computer, where the key stays the same.
+GitHub builds reuse one cached debug key, so a newer build installs over the old one.
+The cache expires if unused for a week; then uninstall the old app first.
 
 ## If the app will not install
 
@@ -44,7 +50,22 @@ Google Play Protect can block a sideloaded APK that declares notification access
 Some phones (Xiaomi, Oppo, Vivo, Realme, OnePlus) stop background services. If
 auto-open stops working, set the app's battery use to unrestricted and allow autostart.
 
+## Android Auto
+
+Turn on **Show messages in Android Auto** in the app and allow notifications. Because the
+APK is sideloaded, also open Android Auto's settings, tap the version number several times,
+then enable **Unknown sources** in its developer settings. Reply by voice, or say
+"send it" to use the suggested reply. WhatsApp's own Android Auto notification still
+appears, so you may see each message twice. The StandBy screen itself cannot run in
+Android Auto.
+
 ## Privacy
+
+- AI reply drafts send the sender name and message text to your AI provider. With Android
+  Auto and an AI provider both set up, this happens for every incoming message.
+- A Gemini voice session can ask for your recent messages.
+- Camera frames are processed on the phone and are not stored or sent.
+- The web panel runs that site's scripts inside the app.
 
 - Widgets and the clock are visible on the lock screen.
 - Read-aloud speaks message text over Bluetooth, including in a car or on a shared
@@ -55,6 +76,7 @@ auto-open stops working, set the app's battery use to unrestricted and allow aut
 
 ## Not included yet
 
+- Auto-sending AI replies without your tap
 - Drag-and-drop widget grid and saved layouts
 - Talking over Gemini while it is speaking (tap Stop to end the session)
 

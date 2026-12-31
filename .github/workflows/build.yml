@@ -15,6 +15,11 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      # Keep one debug key between runs so a new APK installs over the old one.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
       - name: Test and build
         run: bash ./gradlew testFullDebugUnitTest assembleFullDebug assembleLiteDebug --stacktrace
       - uses: actions/upload-artifact@v4

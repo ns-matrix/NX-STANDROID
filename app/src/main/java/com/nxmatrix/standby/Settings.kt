@@ -1,6 +1,7 @@
 package com.nxmatrix.standby
 
 import android.content.Context
+import com.nxmatrix.standby.logic.AudioRoute
 
 /** App settings in private storage. Backup is disabled, so the API key stays on the device. */
 class Settings(context: Context) {
@@ -30,6 +31,45 @@ class Settings(context: Context) {
     var model: String
         get() = prefs.getString("model", null)?.ifBlank { null } ?: DEFAULT_MODEL
         set(value) = prefs.edit().putString("model", value.trim()).apply()
+
+    var androidAuto: Boolean
+        get() = prefs.getBoolean("androidAuto", false)
+        set(value) = prefs.edit().putBoolean("androidAuto", value).apply()
+
+    var eyeFollows: Boolean
+        get() = prefs.getBoolean("eyeFollows", false)
+        set(value) = prefs.edit().putBoolean("eyeFollows", value).apply()
+
+    var lockInApp: Boolean
+        get() = prefs.getBoolean("lockInApp", false)
+        set(value) = prefs.edit().putBoolean("lockInApp", value).apply()
+
+    var eyeTheme: Int
+        get() = prefs.getInt("eyeTheme", 0)
+        set(value) = prefs.edit().putInt("eyeTheme", value).apply()
+
+    var audioRoute: AudioRoute
+        get() = AudioRoute.entries.firstOrNull { it.name == prefs.getString("audioRoute", null) }
+            ?: AudioRoute.AUTO
+        set(value) = prefs.edit().putString("audioRoute", value.name).apply()
+
+    var webUrl: String
+        get() = prefs.getString("webUrl", "").orEmpty()
+        set(value) = prefs.edit().putString("webUrl", value.trim()).apply()
+
+    var aiBaseUrl: String
+        get() = prefs.getString("aiBaseUrl", null) ?: "https://api.openai.com/v1"
+        set(value) = prefs.edit().putString("aiBaseUrl", value.trim()).apply()
+
+    var aiKey: String
+        get() = prefs.getString("aiKey", "").orEmpty()
+        set(value) = prefs.edit().putString("aiKey", value.trim()).apply()
+
+    var aiModel: String
+        get() = prefs.getString("aiModel", "").orEmpty()
+        set(value) = prefs.edit().putString("aiModel", value.trim()).apply()
+
+    val aiReady: Boolean get() = aiKey.isNotEmpty() && aiModel.isNotEmpty()
 
     var widgetIds: List<Int>
         get() = prefs.getString("widgetIds", "").orEmpty()
