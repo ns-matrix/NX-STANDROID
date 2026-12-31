@@ -250,6 +250,22 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     private var pendingCall: Target? = null
+    private var reviewing by mutableStateOf<Target?>(null)
+
+    override fun decideCall(approved: Boolean) {
+        val target = reviewing ?: return
+        val valid = approved && asking && !isLocked() && !leaving && hasWindowFocus() &&
+            (!presenceRequired || present) && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        cancelVoice()
+        speaker.stop()
+        notice = if (valid) {
+            music.stop()
+            unpin()
+            runCatching { Phone.launch(this, target) }.getOrElse { "Call failed. Check contact and app." }
+                .also { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+        } else "Call cancelled"
+        syncWake()
+    }
 
     private fun confirmCall(target: Target) {
         cancelVoice()
@@ -260,7 +276,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             return
         }
         val token = epoch
-        asking = true
+        reviewing = target
         speaker.stop()
         val kind = if (target.mode == "phone") "phone" else "WhatsApp ${target.mode}"
         notice = "$kind · ${target.name} · ${target.number}"
@@ -277,14 +293,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                 notice = "Say confirm call or cancel"
                 wake.once { answer ->
                     val approved = token == epoch && canListen() && Commands.approveCall(answer)
-                    cancelVoice()
-                    notice = if (approved) {
-                        music.stop()
-                        unpin()
-                        runCatching { Phone.launch(this, target) }.getOrElse { "Call failed. Check contact and app." }
-                            .also { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
-                    } else "Call cancelled"
-                    syncWake()
+                    if (token == epoch) decideCall(approved)
                 }
             }, 600)
         }
@@ -298,8 +307,12 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private var epoch = 0
     private val wake by lazy {
         WakeListener(this, ::canListen, { wakeStatus = it }, ::wakeWords) {
-            notice = it
-            asking = false
+            if (reviewing != null) {
+                notice = "Voice unavailable. Check the number and use the call button."
+            } else {
+                notice = it
+                asking = false
+            }
         }
     }
 
@@ -315,6 +328,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     }
 
     private fun cancelVoice() {
+        reviewing = null
         pendingCall = null
         epoch++
         voiceTimer.removeCallbacksAndMessages(null)
@@ -459,7 +473,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                         webUrl, MessageHub.messages.toList(), drafts.toMap(), locked, busy, reviewId,
                         speaking, tiltProgress, settings.gestures && granted(Manifest.permission.CAMERA),
                         live != null, wakeStatus, cameraEnabled, connecting, caption, moodReport,
-                        settings.wave,
+                        settings.wave, reviewing?.let { "${it.mode.uppercase()} · ${it.name} · ${it.number}" },
                     ),
                     pager,
                     this,
@@ -496,7 +510,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     private fun pose(now: Long, id: Int?, roll: Float) {
         val stopping = live != null || speaking
-        val allowed = (!presenceRequired || present) && settings.gestures && !busy && !showPicker && speechTarget == null &&
+        val allowed = !asking && (!presenceRequired || present) && settings.gestures && !busy && !showPicker && speechTarget == null &&
             (onHome || stopping) && !isLocked() && hasWindowFocus() &&
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
         val fire = tilt.update(now, if (allowed) id else null, roll)

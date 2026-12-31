@@ -2,6 +2,29 @@
 
 An iPhone-StandBy-style screen for Android, written in Kotlin and Jetpack Compose.
 
+## Version 0.7 · Live camera and web controls
+
+1. Connect power. Open Settings, enter your Gemini Live key and model, allow
+   camera and microphone access, and enable **Wave to start Gemini Live**.
+2. Open StandBy and unlock. You should see your front camera on Home. Keep
+   one face visible and move your raised wrist left, right and back beside it.
+   Look for **Hand raised**, then **Waving** and **Connecting to Gemini**.
+   The **Let’s go live** button starts the same session. **Dictate** is a
+   separate single-request Android recognizer. Use **End live** to disconnect.
+3. Wait for **Listening** before giving a command. The camera stays local.
+   Gemini Live receives audio. Show both ankles for the **Possible walking**
+   estimate. A smile is labeled **Smiling**. Use “Check in I feel happy”
+   via Dictate or the wake phrase to display your own description.
+4. Try “Call Priya”, “WhatsApp audio call Priya”, or “WhatsApp video call
+   Priya”. Give Contacts access and use an exact name. Live ends for local
+   review. Say “Confirm call” when prompted or use the on-screen buttons.
+   The wake phrase can remain off. The local voice prompt requires on-device
+   recognition. If direct calling is unavailable, finish in Phone or WhatsApp.
+5. Set an HTTPS page and try “scroll down”, “scroll to top”, “start scrolling”
+   and “stop scrolling”. The Web panel also has buttons. Commands move the
+   top-level WebView document. Embedded players and inner scroll panes may
+   need touch input. Only navigation commands are given to the browser.
+
 ## Version 0.6 · Charging sessions
 
 Settings can be opened anytime. Plug in before opening StandBy, including from
@@ -19,9 +42,7 @@ system Clock alarms remain. Calls handed off to another app are controlled there
 
 Grant camera permission. In good light, with one face and your upper body visible,
 raise a hand beside your face and wave back and forth twice within two seconds.
-An unlocked screen is required. The wrist must stay in frame. **Use Gemini Live
-for waves and head tilts** starts conversation mode if configured. Otherwise
-wave to dictate one request. Live ends after 60 seconds without significant audio.
+An unlocked screen is required. The wrist must stay in frame. Waving starts Gemini Live. Head tilt has a separate setting. Live ends after 60 seconds without significant audio.
 With departure detection enabled, two seconds without a visible face mutes the
 assistant, and 15 seconds closes the session. Any face counts. This is not
 identity verification. Disable departure detection if the camera is unavailable.
@@ -30,7 +51,7 @@ identity verification. Disable departure detection if the camera is unavailable.
 
 - Use **Add contact** in Settings or say “Add contact Priya +919876543210”
   and review in Contacts. Use real numbers with country codes.
-- Allow contact lookup, microphone and offline wake listening. Use an exact
+- Allow contact lookup and microphone access. Use an exact
   saved name with a single phone number. Say “Hey Nova, call Priya”,
   “Hey Nova, WhatsApp audio call Priya” or “Hey Nova, WhatsApp video call Priya”.
   Wait for the name and last four digits, then say “Confirm call” or “Cancel”.
@@ -107,7 +128,7 @@ Choose the **Full** APK for WhatsApp. Both builds support the board, Clock and f
    `https://api.openai.com/v1`, the exact model ID and the provider key.
    Only leave the key empty for a keyless endpoint. Use a model that supports Chat
    Completions function calls. Grant reminder notifications.
-2. Open StandBy and tap **Speak** for Android speech recognition, or type on
+2. Open StandBy and tap **Dictate** for Android speech recognition, or type on
    **Messages**. **Live** uses a separate Gemini key for continuous audio.
    Speech recognition may use your phone's online speech provider. If screen
    pinning blocks the recognizer or Clock, turn off Stay in app.
@@ -135,7 +156,7 @@ A provider can fail after a tool has run. Task completion changes a checklist en
 ### WhatsApp voice workflow
 
 With notification access enabled, receive a new WhatsApp or WhatsApp Business
-notification. Unlock, then use **Speak** with these English phrases. They work
+notification. Unlock, then use **Dictate** with these English phrases. They work
 without an LLM key and use the recognized transcript directly.
 
 - “Read WhatsApp from Priya” reads the latest matching notification aloud.
@@ -177,8 +198,9 @@ download `nx-standby-debug-apk`. Unzip it and install `app-full-debug.apk` on yo
 To build locally, open the folder in Android Studio, or run `./gradlew assembleFullDebug`
 (needs JDK 17 and Android SDK 35).
 
-GitHub builds reuse one cached debug key, so a newer build installs over the old one.
-The cache expires if unused for a week; then uninstall the old app first.
+Debug builds use a cached signing key. Cache eviction can change the signing
+certificate. If Android reports a signature mismatch, the old app stays installed.
+Preserve your data before any uninstall. Reinstalling clears private app data.
 
 ## If the app will not install
 

@@ -35,8 +35,16 @@ class FaceTracker(
 ) {
     private val movement = Movement()
     private val preview = Preview.Builder().build()
+    private var previewRequested = false
     fun attach(view: PreviewView?) {
-        if (!closed) preview.setSurfaceProvider(view?.surfaceProvider)
+        if (closed) return
+        previewRequested = view != null
+        preview.setSurfaceProvider(view?.surfaceProvider)
+        val cameras = provider ?: return
+        if (view == null) cameras.unbind(preview)
+        else if (!cameras.isBound(preview)) runCatching {
+            cameras.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, preview)
+        }.onFailure { onCaption("Preview unavailable") }
     }
     private val wave = Wave()
     private val wrists = PoseDetection.getClient(
@@ -66,7 +74,10 @@ class FaceTracker(
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                 useCase.setAnalyzer(executor, ::analyze)
-                cameras.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, useCase, preview)
+                cameras.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, useCase)
+                if (previewRequested) runCatching {
+                    cameras.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, preview)
+                }.onFailure { onCaption("Preview unavailable") }
                 provider = cameras
                 analysis = useCase
             } catch (e: Exception) {

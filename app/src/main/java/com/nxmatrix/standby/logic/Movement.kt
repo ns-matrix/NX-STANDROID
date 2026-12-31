@@ -13,6 +13,7 @@ class Movement {
             changes = 0
             sign = 0
             first = now
+            until = 0
             if (delta == null) return false
         }
         val next = when {

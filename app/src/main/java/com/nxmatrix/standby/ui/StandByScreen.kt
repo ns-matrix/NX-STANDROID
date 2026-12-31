@@ -97,6 +97,7 @@ data class ScreenState(
     val caption: String,
     val moodReport: String,
     val wave: Boolean,
+    val callReview: String?,
 )
 
 /** Everything the user can do. */
@@ -106,6 +107,7 @@ interface ScreenActions {
     fun widgetView(id: Int): AppWidgetHostView?
     fun addWidget()
     fun removeWidget(id: Int)
+    fun decideCall(approved: Boolean)
     fun toggleLive()
     fun cycleAudio()
     fun nextTheme()
@@ -236,7 +238,14 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
                     }
                 }
             }
-            BottomBar(state, pager, actions)
+            if (!state.locked && state.callReview != null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(state.callReview, Modifier.weight(1f), color = Color.White)
+                    TextButton(onClick = { actions.decideCall(false) }) { Text("Cancel") }
+                    Button(onClick = { actions.decideCall(true) }) { Text("Confirm call") }
+                }
+            } else BottomBar(state, pager, actions)
         }
         if (celebrate && !state.locked) {
             Sparkles(completions)
