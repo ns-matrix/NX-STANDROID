@@ -16,6 +16,7 @@ data class Entry(val id: String, val kind: String, val text: String, val due: Lo
 /** Main-thread board shared by StandBy and the alarm receiver. */
 object Board {
     val entries = mutableStateListOf<Entry>()
+    val celebrations = androidx.compose.runtime.mutableIntStateOf(0)
     private lateinit var app: Context
     private const val CHANNEL = "reminders"
     private val alarms get() = app.getSystemService(AlarmManager::class.java)
@@ -85,6 +86,7 @@ object Board {
     fun complete(id: String, done: Boolean = true): String {
         val index = entries.indexOfFirst { it.id == id && it.kind == "task" }
         if (index < 0) return "Task not found"
+        if (done && !entries[index].done) celebrations.intValue++
         entries[index] = entries[index].copy(done = done)
         save()
         return if (done) "Task completed" else "Task reopened"

@@ -115,6 +115,12 @@ class MainActivity : ComponentActivity() {
                 if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
             }
             Permission("Camera", camera) { requestPermission.launch(Manifest.permission.CAMERA) }
+            Toggle("Hands-free head tilt", settings.gestures) {
+                settings.gestures = it
+                if (it && !camera) requestPermission.launch(Manifest.permission.CAMERA)
+            }
+            Toggle("Use Gemini Live for head tilt", settings.gestureLive) { settings.gestureLive = it }
+            Text("On unlocked Home, face forward, tilt your head sideways for one second, then straighten. Repeat to stop playback or Live. Otherwise Speak uses Android speech recognition and reads AI answers aloud.", style = MaterialTheme.typography.bodySmall)
             Field("Web page (https)", settings.webUrl) { settings.webUrl = it }
 
             if (BuildConfig.READ_ALOUD) {

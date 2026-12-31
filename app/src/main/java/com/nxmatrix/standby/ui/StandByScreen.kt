@@ -81,6 +81,10 @@ data class ScreenState(
     val locked: Boolean,
     val busy: Boolean,
     val reviewId: Int?,
+    val speaking: Boolean,
+    val tiltProgress: Float,
+    val gestures: Boolean,
+    val live: Boolean,
 )
 
 /** Everything the user can do. */
@@ -101,6 +105,22 @@ interface ScreenActions {
 
 @Composable
 fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions) {
+    val completions = Board.celebrations.intValue
+    var seen by remember { mutableLongStateOf(completions.toLong()) }
+    var celebrate by remember { mutableStateOf(false) }
+    LaunchedEffect(completions) {
+        if (seen != completions.toLong()) {
+            seen = completions.toLong()
+            celebrate = true
+            delay(1600)
+            celebrate = false
+        }
+    }
+    val mood = when {
+        state.speaking -> AiEyeState.SPEAKING
+        state.busy -> AiEyeState.THINKING
+        else -> state.ai
+    }
     var happy by remember { mutableStateOf(false) }
     var pokes by remember { mutableLongStateOf(0L) }
     // Smile for a moment when tapped or when a new message arrives.
@@ -125,7 +145,7 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
         // The eyes stay behind every page and fade back where there is content.
         Box(Modifier.fillMaxSize()) {
             if (pager.currentPage != PAGES.indexOf("web")) {
-                AiEye(state.ai, state.level, state.gaze, happy, state.theme, Modifier.fillMaxSize())
+                AiEye(mood, state.level, state.gaze, happy || celebrate, state.theme, Modifier.fillMaxSize())
             }
             if (pager.currentPage != 0) {
                 Box(Modifier.fillMaxSize().background(Color(0xAA000000)))
@@ -154,7 +174,30 @@ fun StandByScreen(state: ScreenState, pager: PagerState, actions: ScreenActions)
                 Text(state.notice, Modifier.padding(horizontal = 20.dp),
                     color = Color(0xFFFCD34D), maxLines = 2)
             }
+            val cue = when {
+                state.locked -> ""
+                state.tiltProgress >= 1f -> "Straighten up now"
+                state.tiltProgress > 0f -> "Hold that tilt…"
+                celebrate -> "✦  Task complete!"
+                mood == AiEyeState.LISTENING -> "Listening…"
+                mood == AiEyeState.THINKING -> "Thinking…"
+                mood == AiEyeState.SPEAKING -> "Speaking…"
+                state.gestures && pager.currentPage == 0 -> "Tilt your head to talk"
+                else -> ""
+            }
+            if (cue.isNotEmpty()) {
+                Column(Modifier.align(Alignment.CenterHorizontally)) {
+                    Text(cue, color = Color(0xFF86EFDB), fontWeight = FontWeight.Medium)
+                    if (state.tiltProgress > 0f) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { state.tiltProgress }, modifier = Modifier.width(128.dp))
+                    }
+                }
+            }
             BottomBar(state, pager, actions)
+        }
+        if (celebrate && !state.locked) {
+            Sparkles(completions)
         }
     }
 }
@@ -323,7 +366,7 @@ private fun BottomBar(state: ScreenState, pager: PagerState, actions: ScreenActi
         }
         TextButton(onClick = { actions.speak() }) { Text("Speak") }
         Button(onClick = actions::toggleLive) {
-            Text(if (state.ai == AiEyeState.IDLE) "Live" else "Stop (${state.ai.name.lowercase()})")
+            Text(if (state.speaking || state.live) "Stop" else "Live")
         }
     }
 }

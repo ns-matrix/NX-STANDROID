@@ -1,6 +1,24 @@
 # NX StandBy (NX-STANDROID)
 
 An iPhone-StandBy-style screen for Android, written in Kotlin and Jetpack Compose.
+## Version 0.4 · Hands-free mode
+
+Enable **Hands-free head tilt** and camera access. This uses the front camera even
+if eye following is off. Keep only one face in frame. On unlocked Home, look
+straight ahead for half a second, tilt your head toward either shoulder by
+about 25 degrees for one second, then straighten when the progress bar fills.
+Wait at least 2.5 seconds before repeating the gesture.
+
+- Default mode opens Android speech recognition. Configure an OpenAI-compatible
+  model for questions and tasks. Voice answers play aloud through the selected
+  route. Repeat the gesture during playback to stop it.
+- Enable **Use Gemini Live for head tilt** for a continuing conversation. Configure
+  a Gemini key and grant microphone access first. Repeat to end the session.
+- Gestures cannot confirm a WhatsApp send. Android controls the recognition
+  dialog and may need a tap for first-use permission or cancellation.
+- A listening pulse, bouncing dots and moving speech bars reflect assistant
+  activity. Finishing a task triggers a smile and a burst of stars.
+
 
 ## Version 0.3 · Assistant and board
 

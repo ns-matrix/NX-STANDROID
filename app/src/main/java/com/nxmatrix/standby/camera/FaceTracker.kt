@@ -22,6 +22,7 @@ import java.util.concurrent.Executors
  */
 class FaceTracker(
     private val activity: ComponentActivity,
+    private val onPose: (Long, Int?, Float) -> Unit,
     private val onGaze: (Gaze?) -> Unit,
 ) {
     private val executor = Executors.newSingleThreadExecutor()
@@ -80,6 +81,8 @@ class FaceTracker(
                 if (closed) return@addOnSuccessListener
                 val face = faces.firstOrNull { target != null && it.trackingId == target }
                     ?: faces.maxByOrNull { it.boundingBox.width() }
+                val single = faces.singleOrNull()?.takeIf { kotlin.math.abs(it.headEulerAngleY) < 26f }
+                onPose(now, single?.trackingId, single?.headEulerAngleZ ?: 0f)
                 if (face != null) {
                     target = face.trackingId
                     lastSeen = now

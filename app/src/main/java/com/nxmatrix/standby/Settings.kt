@@ -8,6 +8,14 @@ class Settings(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    var gestures: Boolean
+        get() = prefs.getBoolean("gestures", false)
+        set(value) = prefs.edit().putBoolean("gestures", value).apply()
+
+    var gestureLive: Boolean
+        get() = prefs.getBoolean("gestureLive", false)
+        set(value) = prefs.edit().putBoolean("gestureLive", value).apply()
+
     var autoLaunch: Boolean
         get() = prefs.getBoolean("autoLaunch", false)
         set(value) = prefs.edit().putBoolean("autoLaunch", value).apply()

@@ -87,7 +87,11 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     private var webUrl by mutableStateOf<String?>(null)
     private var requestedPage by mutableStateOf<Int?>(null)
     private val drafts = mutableStateMapOf<Int, String>()
-    private var live: GeminiLiveClient? = null
+    private var live by mutableStateOf<GeminiLiveClient?>(null)
+    private val tilt = com.nxmatrix.standby.logic.HeadGesture()
+    private var tiltProgress by mutableFloatStateOf(0f)
+    private var speaking by mutableStateOf(false)
+    private var onHome = true
     private var tracker: FaceTracker? = null
 
     /** Widget being bound or configured; survives activity recreation. */
@@ -127,7 +131,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         Board.init(this)
-        speaker = com.nxmatrix.standby.audio.Speaker(this)
+        speaker = com.nxmatrix.standby.audio.Speaker(this) { speaking = it }
         settings = Settings(this)
         openedByCharger = intent.getBooleanExtra(EXTRA_FROM_CHARGER, false)
         pendingId = savedInstanceState?.getInt(KEY_PENDING, pendingId) ?: pendingId
@@ -151,6 +155,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                     if (reviewId?.let { it in activeIds } != true) reviewId = null
                 }
                 val pager = rememberPagerState { PAGES.size }
+                androidx.compose.runtime.SideEffect { onHome = pager.currentPage == 0 && !pager.isScrollInProgress }
                 LaunchedEffect(requestedPage) {
                     requestedPage?.let {
                         pager.animateScrollToPage(it)
@@ -163,6 +168,8 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
                     ScreenState(
                         widgetIds, aiState, level, gaze, eyePalette, notice, route.label,
                         webUrl, MessageHub.messages.toList(), drafts.toMap(), locked, busy, reviewId,
+                        speaking, tiltProgress, settings.gestures && granted(Manifest.permission.CAMERA),
+                        live != null,
                     ),
                     pager,
                     this,
@@ -184,8 +191,24 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         eyePalette = settings.eyeTheme
         route = settings.audioRoute
         webUrl = Helpers.webUrl(settings.webUrl)
-        if (settings.eyeFollows && granted(Manifest.permission.CAMERA)) {
-            tracker = FaceTracker(this) { gaze = it }.also { it.start() }
+        if ((settings.eyeFollows || settings.gestures) && granted(Manifest.permission.CAMERA)) {
+            tracker = FaceTracker(this, ::pose) { if (settings.eyeFollows) gaze = it }.also { it.start() }
+        }
+    }
+
+    private fun pose(now: Long, id: Int?, roll: Float) {
+        val stopping = live != null || speaking
+        val allowed = settings.gestures && !busy && !showPicker && speechTarget == null &&
+            (onHome || stopping) && !isLocked() && hasWindowFocus() &&
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        val fire = tilt.update(now, if (allowed) id else null, roll)
+        tiltProgress = tilt.progress
+        if (!fire) return
+        when {
+            live != null -> live?.stop()
+            speaking -> speaker.stop()
+            settings.gestureLive -> toggleLive()
+            else -> speak(null, false)
         }
     }
 
@@ -200,6 +223,9 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
 
     override fun onStop() {
         live?.stop()
+        speaker.stop()
+        tilt.reset()
+        tiltProgress = 0f
         tracker?.stop()
         tracker = null
         gaze = null
@@ -391,7 +417,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         when {
             result.resultCode != RESULT_OK || words.isBlank() -> notice = "Cancelled. Nothing sent."
             isLocked() -> notice = "Unlock and retry"
-            id == 0 -> command(words)
+            id == 0 -> processCommand(words, true)
             else -> {
                 val message = MessageHub.find(id)
                 when {
@@ -417,6 +443,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             notice = "Stop Live before dictating"
             return@unlockThen
         }
+        speaker.stop()
         speechTarget = message?.id ?: 0
         confirmation = if (confirm) message?.let { drafts[it.id] } else null
         val prompt = when {
@@ -466,7 +493,9 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         }.getOrElse { "Cannot open Clock. Check screen pinning or install a Clock app." }
     }
 
-    override fun command(text: String) {
+    override fun command(text: String) = processCommand(text, false)
+
+    private fun processCommand(text: String, readAnswer: Boolean) {
         if (text.isBlank() || isLocked() || busy) return
         val input = text.trim()
         val missing = "No unique active chat. Pick the notification in Messages."
@@ -496,6 +525,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
         Assistant.command(settings, text, this) { result ->
             busy = false
             notice = result.getOrElse { it.message ?: "AI request failed" }
+            if (readAnswer && !isLocked() && live == null &&
+                lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                result.onSuccess { speaker.say(it.take(1500), route) }
+            }
         }
     }
 
@@ -614,6 +647,10 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
     // Gemini Live
 
     override fun toggleLive() {
+        if (speaking) {
+            speaker.stop()
+            return
+        }
         if (isLocked()) {
             unlockThen { if (!isLocked()) toggleLive() }
             return
@@ -636,6 +673,7 @@ class StandByActivity : ComponentActivity(), ScreenActions, ToolExecutor {
             return
         }
         notice = null
+        speaker.stop()
         live = GeminiLiveClient(
             context = this,
             apiKey = settings.apiKey,

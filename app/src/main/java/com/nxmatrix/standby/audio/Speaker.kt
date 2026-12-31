@@ -19,13 +19,14 @@ import java.util.Locale
  * with MediaPlayer, because TextToSpeech alone cannot choose a device.
  * Use from the main thread.
  */
-class Speaker(context: Context) {
+class Speaker(context: Context, private val playing: (Boolean) -> Unit = {}) {
     private val app = context.applicationContext
     private val audio = app.getSystemService(AudioManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private val queue = ArrayDeque<Pair<File, AudioRoute>>()
     private val routes = mutableMapOf<String, Pair<File, AudioRoute>>()
     private var player: MediaPlayer? = null
+    private var currentFile: File? = null
     private var ready = false
     private var waiting: Pair<String, AudioRoute>? = null
     private var tts: TextToSpeech? = null
@@ -88,7 +89,11 @@ class Speaker(context: Context) {
         }
         val next = MediaPlayer()
         player = next
+        currentFile = file
         fun done() {
+            if (player !== next) return
+            playing(false)
+            currentFile = null
             next.release()
             file.delete()
             player = null
@@ -112,12 +117,17 @@ class Speaker(context: Context) {
             }
             audio.requestAudioFocus(focus)
             next.start()
+            playing(true)
         } catch (e: Exception) {
             done()
         }
     }
 
-    fun shutdown() {
+    fun stop() {
+        tts?.stop()
+        playing(false)
+        currentFile?.delete()
+        currentFile = null
         player?.release()
         player = null
         waiting = null
@@ -125,6 +135,11 @@ class Speaker(context: Context) {
         routes.clear()
         queue.forEach { it.first.delete() }
         queue.clear()
+        audio.abandonAudioFocusRequest(focus)
+    }
+
+    fun shutdown() {
+        stop()
         tts?.shutdown()
         tts = null
         ready = false

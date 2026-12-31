@@ -11,6 +11,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,19 +84,54 @@ fun AiEye(
         }
     }
 
-    val accent = when (state) {
+    val accent by androidx.compose.animation.animateColorAsState(when (state) {
         AiEyeState.IDLE -> EYE_THEMES[theme % EYE_THEMES.size]
         AiEyeState.LISTENING -> Color(0xFF22D3EE)
         AiEyeState.THINKING -> Color(0xFFA855F7)
         AiEyeState.SPEAKING -> Color(0xFF60A5FA)
-    }
+    }, tween(220), label = "mood")
+    val lift by animateFloatAsState(when {
+        happy -> -0.24f
+        state == AiEyeState.LISTENING -> -0.16f
+        state == AiEyeState.THINKING -> 0.10f
+        else -> 0f
+    }, spring(0.48f, 240f), label = "bounce")
 
     Canvas(modifier) {
         val radius = size.minDimension * 0.19f * (breath + voice * 0.3f)
         val spacing = size.minDimension * 0.3f
         val look = Offset(lookX.value * radius * 0.35f, lookY.value * radius * 0.3f)
+        val phase = rotation * kotlin.math.PI.toFloat() / 180f
+        val origin = center + Offset(0f, radius * (lift - 0.26f))
+        val mouth = origin + Offset(0f, 1.12f * radius)
+        when (state) {
+            AiEyeState.THINKING, AiEyeState.SPEAKING -> {
+                val dots = state == AiEyeState.THINKING
+                val count = if (dots) 1 else 3
+                for (i in -count..count) {
+                    val wave = kotlin.math.sin(phase * (if (dots) 4 else 9) + i * 1.1f)
+                    val x = mouth + Offset(i * radius * 0.17f, 0f)
+                    if (dots) {
+                        drawCircle(accent, radius * 0.055f, x + Offset(0f, wave * radius * 0.075f))
+                    } else {
+                        val bar = Offset(0f, radius * (0.10f + 0.07f * wave + voice * 0.08f))
+                        drawLine(accent, x - bar, x + bar, radius * 0.09f, StrokeCap.Round)
+                    }
+                }
+            }
+            AiEyeState.LISTENING -> {
+                val pulse = (rotation % 90f) / 90f
+                drawCircle(accent.copy(alpha = 1f - pulse), radius * (0.09f + pulse * 0.24f),
+                    mouth, style = Stroke(radius * 0.035f))
+                drawCircle(accent, radius * 0.08f, mouth)
+            }
+            else -> drawArc(accent, 25f, 130f, false,
+                mouth - Offset(radius * 0.28f, radius * 0.25f),
+                Size(radius * 0.56f, radius * 0.35f),
+                style = Stroke(radius * 0.065f, cap = StrokeCap.Round))
+        }
         for (side in listOf(-1f, 1f)) {
-            val eye = center + Offset(side * spacing + look.x * 0.4f, look.y * 0.4f)
+            val eye = origin + Offset(side * spacing + look.x * 0.4f, look.y * 0.4f)
             drawCircle(
                 brush = Brush.radialGradient(
                     listOf(accent.copy(alpha = 0.3f), Color.Transparent),
@@ -150,6 +186,28 @@ fun AiEye(
                     center = pupil + Offset(radius * 0.16f, -radius * 0.16f),
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun Sparkles(event: Int) {
+    val burst = remember(event) { Animatable(0f) }
+    LaunchedEffect(event) { burst.animateTo(1f, tween(1300, easing = LinearEasing)) }
+    Canvas(Modifier.fillMaxSize()) {
+        val t = burst.value
+        val unit = size.minDimension
+        for (i in 0 until 24) {
+            val theta = i * 2.4f
+            val speed = unit * (0.38f + (i % 5) * 0.12f)
+            val point = center + Offset(kotlin.math.cos(theta) * speed * t * 1.6f,
+                kotlin.math.sin(theta) * speed * t + unit * (t * t - 0.7f * t))
+            val color = EYE_THEMES[i % EYE_THEMES.size].copy(alpha = 1f - t)
+            val arm = unit * 0.024f * (1f - t)
+            val dx = Offset(arm, 0f)
+            val dy = Offset(0f, arm)
+            drawLine(color, point - dx, point + dx, unit * 0.008f, StrokeCap.Round)
+            drawLine(color, point - dy, point + dy, unit * 0.008f, StrokeCap.Round)
         }
     }
 }
